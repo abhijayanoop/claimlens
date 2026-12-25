@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from claimlens.approval import can_approve
+from claimlens.approval import review_recommendation
 from claimlens.models import Bill, BillLine, Finding, ReusedPhoto
 
 LIMIT = 50_000_00
@@ -26,23 +26,25 @@ LINKED = Finding(line_no=2, finding="linked", linked_line_no=1)
 
 
 def test_a_clear_claim_at_exactly_the_limit_is_approved() -> None:
-    assert can_approve(bill(), [SUPPORTED, LINKED], [], LIMIT)
+    assert review_recommendation(bill(), [SUPPORTED, LINKED], [], LIMIT) is None
 
 
 @pytest.mark.parametrize(
-    ("claim_bill", "findings"),
+    ("claim_bill", "findings", "reason"),
     [
-        (bill(first=40_000_01, printed_total=50_000_01), [SUPPORTED, LINKED]),
-        (bill(printed_total=49_999_99), [SUPPORTED, LINKED]),
-        (bill(), [SUPPORTED, Finding(line_no=2, finding="unsupported")]),
-        (bill(), [SUPPORTED, Finding(line_no=2, finding="unexplained")]),
-        (bill(), [SUPPORTED]),
-        (bill(), [SUPPORTED, Finding(line_no=2, finding="linked")]),
-        (bill(), [SUPPORTED, Finding(line_no=2, finding="linked", linked_line_no=2)]),
-        (Bill(lines=[], tax_paise=0, discount_paise=0, printed_total_paise=0), []),
+        (bill(printed_total=49_999_99), [SUPPORTED, LINKED], "come to ₹50,000.00, but"),
+        (bill(), [SUPPORTED, Finding(line_no=2, finding="unsupported")], "Line 2 is unsupported"),
+        (bill(), [SUPPORTED, Finding(line_no=2, finding="unexplained")], "Line 2 is unexplained"),
+        (bill(), [SUPPORTED], "Line 2 has no finding"),
+        (bill(), [SUPPORTED, Finding(line_no=2, finding="linked")], "Line 2 is linked, but"),
+        (
+            bill(),
+            [SUPPORTED, Finding(line_no=2, finding="linked", linked_line_no=2)],
+            "Line 2 is linked, but",
+        ),
+        (Bill(lines=[], tax_paise=0, discount_paise=0, printed_total_paise=0), [], "no lines"),
     ],
     ids=[
-        "over the limit",
         "wrong arithmetic",
         "unsupported line",
         "unexplained line",
@@ -52,13 +54,45 @@ def test_a_clear_claim_at_exactly_the_limit_is_approved() -> None:
         "no lines",
     ],
 )
-def test_a_claim_that_breaks_a_rule_is_not_approved(
-    claim_bill: Bill, findings: list[Finding]
+def test_a_claim_that_breaks_a_rule_goes_to_review_with_the_reason(
+    claim_bill: Bill, findings: list[Finding], reason: str
 ) -> None:
-    assert not can_approve(claim_bill, findings, [], LIMIT)
+    recommendation = review_recommendation(claim_bill, findings, [], LIMIT)
+
+    assert recommendation is not None
+    assert recommendation.value == "reject"
+    [only_reason] = recommendation.reasons
+    assert reason in only_reason
 
 
-def test_a_claim_with_a_reused_photo_is_not_approved() -> None:
+def test_a_claim_with_a_reused_photo_goes_to_review_with_the_reason() -> None:
     reused = ReusedPhoto(photo_id=uuid4(), original_photo_id=uuid4())
 
-    assert not can_approve(bill(), [SUPPORTED, LINKED], [reused], LIMIT)
+    recommendation = review_recommendation(bill(), [SUPPORTED, LINKED], [reused], LIMIT)
+
+    assert recommendation is not None
+    assert recommendation.value == "reject"
+    [reason] = recommendation.reasons
+    assert str(reused.photo_id) in reason and str(reused.original_photo_id) in reason
+
+
+def test_a_claim_that_is_only_over_the_limit_is_recommended_for_approval() -> None:
+    over = bill(first=40_000_01, printed_total=50_000_01)
+
+    recommendation = review_recommendation(over, [SUPPORTED, LINKED], [], LIMIT)
+
+    assert recommendation is not None
+    assert recommendation.value == "approve"
+    assert recommendation.reasons == [
+        "The total of ₹50,000.01 is over the automatic approval limit of ₹50,000.00."
+    ]
+
+
+def test_every_broken_rule_is_reported() -> None:
+    over_and_wrong = bill(printed_total=60_000_00)
+
+    recommendation = review_recommendation(over_and_wrong, [SUPPORTED], [], LIMIT)
+
+    assert recommendation is not None
+    assert recommendation.value == "reject"
+    assert len(recommendation.reasons) == 3

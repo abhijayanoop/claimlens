@@ -11,10 +11,15 @@ CREATE TABLE IF NOT EXISTS claims (
     tax_paise bigint,
     discount_paise bigint,
     printed_total_paise bigint,
+    recommendation text CHECK (recommendation IN ('approve', 'reject')),
+    review_reasons text[],
     decision text CHECK (decision IN ('approved', 'rejected')),
-    decided_by text,
+    decided_by text CHECK (decided_by IN ('system', 'reviewer')),
     decision_reason text,
     decided_at timestamptz,
+    CHECK (state <> 'in_review' OR (recommendation IS NOT NULL AND review_reasons IS NOT NULL)),
+    -- Only a reviewer may reject (ADR-0001).
+    CHECK (NOT (decision = 'rejected' AND decided_by = 'system')),
     CHECK ((state = 'decided') = (decision IS NOT NULL)),
     CHECK (num_nulls(decision, decided_by, decision_reason, decided_at) IN (0, 4))
 );
@@ -37,6 +42,11 @@ CREATE TABLE IF NOT EXISTS bill_lines (
         CHECK (finding IN ('supported', 'linked', 'unsupported', 'unexplained')),
     photo_area jsonb,
     linked_line_no int,
+    -- The reviewer's correction. The finding above stays as the system made it.
+    corrected_finding text
+        CHECK (corrected_finding IN ('supported', 'linked', 'unsupported', 'unexplained')),
+    corrected_linked_line_no int,
     PRIMARY KEY (claim_id, line_no),
-    FOREIGN KEY (claim_id, linked_line_no) REFERENCES bill_lines DEFERRABLE INITIALLY DEFERRED
+    FOREIGN KEY (claim_id, linked_line_no) REFERENCES bill_lines DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY (claim_id, corrected_linked_line_no) REFERENCES bill_lines
 );

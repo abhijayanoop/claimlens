@@ -6,14 +6,17 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import uvicorn
-from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, StringConstraints
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError
 
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
-from claimlens.store import NewUpload, Store, UploadKind, open_store
+from claimlens.models import DecisionValue, FindingValue
+from claimlens.store import NewUpload, NotInReviewError, Store, UploadKind, open_store
 from claimlens.workflow import AssessClaim
 
 MAX_PHOTOS = 10
@@ -22,6 +25,16 @@ MAX_UPLOAD_MB = 10
 MAX_BODY_BYTES = ((MAX_PHOTOS + 1) * MAX_UPLOAD_MB + 1) * 1024 * 1024
 PHOTO_SIGNATURES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}
 BILL_SIGNATURES = {b"%PDF-": "application/pdf", **PHOTO_SIGNATURES}
+
+
+class CorrectionRequest(BaseModel):
+    finding: FindingValue
+    linked_line_no: int | None = None
+
+
+class DecisionRequest(BaseModel):
+    value: DecisionValue
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 async def _read_upload(
@@ -38,8 +51,22 @@ async def _read_upload(
     raise HTTPException(415, f"{name} must be a {allowed} file.")
 
 
+def _recommendation(claim: dict[str, Any]) -> dict[str, Any] | None:
+    return claim["recommendation"] and {
+        "value": claim["recommendation"],
+        "reasons": claim["review_reasons"],
+    }
+
+
 def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> FastAPI:
     app = FastAPI(title="ClaimLens")
+
+    @app.exception_handler(NotInReviewError)
+    async def not_in_review(request: Request, error: NotInReviewError) -> JSONResponse:
+        if error.state is None:
+            return JSONResponse({"detail": "No claim has this ID."}, 404)
+        state = error.state.replace("_", " ")
+        return JSONResponse({"detail": f"This claim is {state}, not in review."}, 409)
 
     @app.post("/claims", status_code=202, max_body_size=MAX_BODY_BYTES)
     async def submit_claim(
@@ -106,12 +133,18 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
                         "photo_area": line["photo_area"],
                         "linked_line_no": line["linked_line_no"],
                     },
+                    "correction": line["corrected_finding"]
+                    and {
+                        "finding": line["corrected_finding"],
+                        "linked_line_no": line["corrected_linked_line_no"],
+                    },
                 }
                 for line in lines
             ],
             "tax_paise": claim["tax_paise"],
             "discount_paise": claim["discount_paise"],
             "printed_total_paise": claim["printed_total_paise"],
+            "recommendation": _recommendation(claim),
             "decision": claim["decision"]
             and {
                 "value": claim["decision"],
@@ -120,6 +153,46 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
                 "decided_at": claim["decided_at"],
             },
         }
+
+    @app.get("/review-queue")
+    async def review_queue() -> list[dict[str, Any]]:
+        return [
+            {
+                "id": claim["id"],
+                "submitted_at": claim["submitted_at"],
+                "recommendation": _recommendation(claim),
+            }
+            for claim in await store.claims_in_review()
+        ]
+
+    @app.put("/claims/{claim_id}/findings/{line_no}/correction")
+    async def correct_finding(
+        claim_id: UUID, line_no: int, correction: CorrectionRequest
+    ) -> dict[str, Any]:
+        claim = await get_claim(claim_id)
+        # Checked first because a claim still being assessed has no lines yet.
+        if claim["state"] != "in_review":
+            raise NotInReviewError(claim["state"])
+        current = {
+            line["line_no"]: (line["correction"] or line)["finding"] for line in claim["findings"]
+        }
+        if line_no not in current:
+            raise HTTPException(404, f"The bill has no line {line_no}.")
+        if correction.finding == "linked":
+            linked = correction.linked_line_no
+            if linked is None or linked == line_no or current.get(linked) != "supported":
+                raise HTTPException(422, "A linked finding must name another, supported line.")
+        elif correction.linked_line_no is not None:
+            raise HTTPException(422, "Only a linked finding can name another line.")
+        await store.correct_finding(
+            claim_id, line_no, correction.finding, correction.linked_line_no
+        )
+        return await get_claim(claim_id)
+
+    @app.post("/claims/{claim_id}/decision")
+    async def decide_claim(claim_id: UUID, decision: DecisionRequest) -> dict[str, Any]:
+        await store.decide(claim_id, decision.value, decision.reason)
+        return await get_claim(claim_id)
 
     return app
 

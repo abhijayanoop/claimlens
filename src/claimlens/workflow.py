@@ -1,4 +1,8 @@
-"""The assessment of one claim. The claim ID is the workflow ID."""
+"""The assessment of one claim. The claim ID is the workflow ID.
+
+It ends when the claim is approved or in review. Nothing runs while a claim waits for its
+reviewer, so no timeout can decide it.
+"""
 
 import asyncio
 from datetime import timedelta
@@ -7,7 +11,7 @@ from uuid import UUID
 from temporalio import activity, workflow
 
 with workflow.unsafe.imports_passed_through():
-    from claimlens.approval import can_approve
+    from claimlens.approval import review_recommendation
     from claimlens.models import Bill, Detection, Finding, Models, ReusedPhoto
     from claimlens.store import Store
 
@@ -51,12 +55,8 @@ class Steps:
     async def finish_assessment(
         self, claim_id: UUID, bill: Bill, findings: list[Finding], reused: list[ReusedPhoto]
     ) -> None:
-        approved = can_approve(bill, findings, reused, self.approval_limit_paise)
-        reason = (
-            "Every bill line is supported or linked, no photo is reused, the bill adds up"
-            " and the total is within the automatic approval limit."
-        )
-        await self.store.finish_assessment(claim_id, bill, findings, reason if approved else None)
+        recommendation = review_recommendation(bill, findings, reused, self.approval_limit_paise)
+        await self.store.finish_assessment(claim_id, bill, findings, recommendation)
 
 
 @workflow.defn

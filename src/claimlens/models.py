@@ -49,9 +49,13 @@ class Detection(BaseModel):
     area: PhotoArea
 
 
+FindingValue = Literal["supported", "linked", "unsupported", "unexplained"]
+DecisionValue = Literal["approved", "rejected"]
+
+
 class Finding(BaseModel):
     line_no: int
-    finding: Literal["supported", "linked", "unsupported", "unexplained"]
+    finding: FindingValue
     photo_area: PhotoArea | None = None
     linked_line_no: int | None = None
 
@@ -59,6 +63,14 @@ class Finding(BaseModel):
 class ReusedPhoto(BaseModel):
     photo_id: UUID
     original_photo_id: UUID
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    """What the system suggests to a reviewer. It never decides the claim."""
+
+    value: Literal["approve", "reject"]
+    reasons: list[str]
 
 
 class BillReader(Protocol):

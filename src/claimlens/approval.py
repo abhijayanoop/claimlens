@@ -1,30 +1,61 @@
 """The automatic approval rule (ADR-0001). Models supply evidence; this code decides."""
 
-from claimlens.models import Bill, Finding, ReusedPhoto
+from typing import Literal
+
+from claimlens.models import Bill, Finding, Recommendation, ReusedPhoto
 
 # Total up to which the system may approve on its own: ₹50,000.
 DEFAULT_APPROVAL_LIMIT_PAISE = 50_000_00
 
+APPROVAL_REASON = (
+    "Every bill line is supported or linked, no photo is reused, the bill adds up"
+    " and the total is within the automatic approval limit."
+)
 
-def can_approve(
+
+def review_recommendation(
     bill: Bill, findings: list[Finding], reused: list[ReusedPhoto], limit_paise: int
-) -> bool:
+) -> Recommendation | None:
+    """Why a reviewer must decide the claim, or None if the system may approve it."""
     by_line = {finding.line_no: finding for finding in findings}
     supported = {finding.line_no for finding in findings if finding.finding == "supported"}
 
-    def accounted_for(line_no: int) -> bool:
-        finding = by_line.get(line_no)
-        return line_no in supported or (
-            finding is not None
-            and finding.finding == "linked"
-            and finding.linked_line_no in supported
+    reasons = [] if bill.lines else ["The bill has no lines."]
+    for line in bill.lines:
+        finding = by_line.get(line.line_no)
+        if finding is None:
+            reasons.append(f"Line {line.line_no} has no finding.")
+        elif finding.finding == "unsupported":
+            reasons.append(
+                f"Line {line.line_no} is unsupported: the photos show the part undamaged."
+            )
+        elif finding.finding == "unexplained":
+            reasons.append(
+                f"Line {line.line_no} is unexplained:"
+                " nothing in the photos or the bill accounts for it."
+            )
+        elif finding.finding == "linked" and finding.linked_line_no not in supported:
+            reasons.append(f"Line {line.line_no} is linked, but not to a supported line.")
+    for photo in reused:
+        reasons.append(
+            f"Photo {photo.photo_id} reuses photo {photo.original_photo_id} from another claim."
+        )
+    total = sum(line.amount_paise for line in bill.lines) + bill.tax_paise - bill.discount_paise
+    if total != bill.printed_total_paise:
+        reasons.append(
+            f"The lines plus tax minus discount come to {_rupees(total)},"
+            f" but the printed total is {_rupees(bill.printed_total_paise)}."
         )
 
-    total = sum(line.amount_paise for line in bill.lines) + bill.tax_paise - bill.discount_paise
-    return (
-        bool(bill.lines)
-        and all(accounted_for(line.line_no) for line in bill.lines)
-        and not reused
-        and total == bill.printed_total_paise
-        and bill.printed_total_paise <= limit_paise
-    )
+    # Being over the limit says nothing against the claim, so alone it still suggests approval.
+    value: Literal["approve", "reject"] = "reject" if reasons else "approve"
+    if bill.printed_total_paise > limit_paise:
+        reasons.append(
+            f"The total of {_rupees(bill.printed_total_paise)} is over"
+            f" the automatic approval limit of {_rupees(limit_paise)}."
+        )
+    return Recommendation(value, reasons) if reasons else None
+
+
+def _rupees(paise: int) -> str:
+    return f"₹{paise / 100:,.2f}"

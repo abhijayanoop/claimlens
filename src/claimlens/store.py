@@ -14,7 +14,8 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from claimlens.models import Bill, Finding, Upload
+from claimlens.approval import APPROVAL_REASON
+from claimlens.models import Bill, DecisionValue, Finding, FindingValue, Recommendation, Upload
 
 UploadKind = Literal["photo", "bill"]
 
@@ -24,6 +25,14 @@ class NewUpload:
     kind: UploadKind
     content_type: str
     data: bytes
+
+
+class NotInReviewError(Exception):
+    """A reviewer acted on a claim that is not in review."""
+
+    def __init__(self, state: str | None) -> None:
+        super().__init__(state)
+        self.state = state  # None if the claim does not exist
 
 
 class Store:
@@ -91,30 +100,38 @@ class Store:
             )
 
     async def finish_assessment(
-        self, claim_id: UUID, bill: Bill, findings: list[Finding], approval_reason: str | None
+        self,
+        claim_id: UUID,
+        bill: Bill,
+        findings: list[Finding],
+        recommendation: Recommendation | None,
     ) -> None:
-        """Save the evidence, and approve the claim or move it to review if no reason is given.
+        """Save the evidence, and move the claim to review or approve it if nothing needs review.
 
         Does nothing unless the claim is still being assessed, so it can safely run twice.
         """
         by_line = {finding.line_no: finding for finding in findings}
+        approved = recommendation is None
         async with self.pool.connection() as conn:
             result = await conn.execute(
                 "UPDATE claims SET state = %(state)s, tax_paise = %(tax)s,"
                 " discount_paise = %(discount)s, printed_total_paise = %(total)s,"
+                " recommendation = %(recommendation)s, review_reasons = %(review_reasons)s,"
                 " decision = %(decision)s, decided_by = %(decided_by)s,"
                 " decision_reason = %(reason)s,"
                 " decided_at = CASE WHEN %(state)s = 'decided' THEN now() END"
                 " WHERE id = %(id)s AND state = 'assessing'",
                 {
                     "id": claim_id,
-                    "state": "decided" if approval_reason else "in_review",
+                    "state": "decided" if approved else "in_review",
                     "tax": bill.tax_paise,
                     "discount": bill.discount_paise,
                     "total": bill.printed_total_paise,
-                    "decision": "approved" if approval_reason else None,
-                    "decided_by": "system" if approval_reason else None,
-                    "reason": approval_reason,
+                    "recommendation": recommendation and recommendation.value,
+                    "review_reasons": recommendation and recommendation.reasons,
+                    "decision": "approved" if approved else None,
+                    "decided_by": "system" if approved else None,
+                    "reason": APPROVAL_REASON if approved else None,
                 },
             )
             if result.rowcount == 0:
@@ -149,6 +166,47 @@ class Store:
                 "SELECT * FROM bill_lines WHERE claim_id = %s ORDER BY line_no", (claim_id,)
             )
             return claim, await result.fetchall()
+
+    async def claims_in_review(self) -> list[DictRow]:
+        """Oldest first."""
+        # shortcut: returns every claim in review; add paging when the queue outgrows one screen.
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT id, submitted_at, recommendation, review_reasons FROM claims"
+                " WHERE state = 'in_review' ORDER BY submitted_at"
+            )
+            return await result.fetchall()
+
+    async def correct_finding(
+        self, claim_id: UUID, line_no: int, finding: FindingValue, linked_line_no: int | None
+    ) -> None:
+        """Record the reviewer's correction beside the original, replacing any earlier one."""
+        async with self.pool.connection() as conn:
+            await self._lock_in_review(conn, claim_id)
+            await conn.execute(
+                "UPDATE bill_lines SET corrected_finding = %s, corrected_linked_line_no = %s"
+                " WHERE claim_id = %s AND line_no = %s",
+                (finding, linked_line_no, claim_id, line_no),
+            )
+
+    async def decide(self, claim_id: UUID, decision: DecisionValue, reason: str) -> None:
+        """Record the reviewer's decision."""
+        async with self.pool.connection() as conn:
+            await self._lock_in_review(conn, claim_id)
+            await conn.execute(
+                "UPDATE claims SET state = 'decided', decision = %s, decided_by = 'reviewer',"
+                " decision_reason = %s, decided_at = now() WHERE id = %s",
+                (decision, reason, claim_id),
+            )
+
+    async def _lock_in_review(self, conn: AsyncConnection[DictRow], claim_id: UUID) -> None:
+        """Hold the claim until the transaction ends, so that reviewers act one at a time."""
+        result = await conn.execute(
+            "SELECT state FROM claims WHERE id = %s FOR UPDATE", (claim_id,)
+        )
+        claim = await result.fetchone()
+        if claim is None or claim["state"] != "in_review":
+            raise NotInReviewError(claim["state"] if claim else None)
 
     def _path(self, upload_id: UUID) -> Path:
         return self.upload_dir / str(upload_id)

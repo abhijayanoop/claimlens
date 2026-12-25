@@ -71,6 +71,7 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
                 },
                 "linked_line_no": None,
             },
+            "correction": None,
         },
         {
             "line_no": 2,
@@ -78,6 +79,7 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
             "amount_paise": 320050,
             "finding": "linked",
             "evidence": {"photo_area": None, "linked_line_no": 1},
+            "correction": None,
         },
     ]
     assert claim["tax_paise"] == 210609
