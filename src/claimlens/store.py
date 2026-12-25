@@ -93,6 +93,9 @@ class Store:
                 for row in await result.fetchall()
             ]
 
+    # shortcut: the step writes do not check which workflow run sent them, so one that lands after
+    # its run failed the claim can undo a retry, or leave it assessing with nothing running.
+    # Store the run ID on the claim if that is ever seen.
     async def start_assessing(self, claim_id: UUID) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(

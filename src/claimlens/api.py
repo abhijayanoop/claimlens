@@ -169,7 +169,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             await _start_assessment(
                 claim_id,
                 WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-                "The assessment could not start, so the claim is still failed. Retry it again.",
+                "The retry could not be confirmed. Check the claim, and retry again if it is failed.",
                 WorkflowIDConflictPolicy.TERMINATE_EXISTING,
             )
         return await get_claim(claim_id)

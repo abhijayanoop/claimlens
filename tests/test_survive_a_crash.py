@@ -25,6 +25,7 @@ from claimlens.store import Store
 from claimlens.worker import create_worker
 
 from .conftest import System
+from .test_refuse_and_fail import NoCarDetector
 
 
 @pytest.fixture(scope="module")
@@ -95,11 +96,6 @@ async def test_a_claim_finishes_after_its_worker_is_killed_without_repeating_com
         claim = await system.wait_for(claim_id, "decided", seconds=180)
     assert claim["decision"]["value"] == "approved"
     assert calls == {"check_lines": 1}
-
-
-class NoCarDetector(FakeDetector):
-    async def detect(self, photos: list[Upload]) -> list[Detection]:
-        return []
 
 
 class BrokenLineChecker(FakeLineChecker):
