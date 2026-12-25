@@ -61,7 +61,7 @@ class Steps:
     async def read_bill(self, claim_id: UUID) -> Bill:
         [bill] = await self.store.uploads(claim_id, "bill")
         # The server's clock, which is also the one a waiting claim sleeps on.
-        today = activity.info().current_attempt_scheduled_time.astimezone(UTC).date()
+        today = activity.info().started_time.astimezone(UTC).date()
         return await self.models.bill_reader.read(claim_id, today, bill)
 
     @activity.defn

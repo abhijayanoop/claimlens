@@ -25,7 +25,7 @@ Send 1 to 10 photos (JPEG or PNG) and one bill (PDF, JPEG or PNG), up to 10 MB e
 
 A field Sonnet can't read is `null` and sends the claim to review. So does a bill that doesn't add up. Instructions written on a bill change nothing: the model only returns the bill's fields, and code decides.
 
-Claude calls are limited to $2 a day (`CLAUDE_DAILY_BUDGET_USD`). Each call sets aside the most it could cost before it is sent, then records the real cost, shown per model in the claim's `claude_costs`. When the budget is reached, claims wait in `assessing` and continue after it resets at midnight UTC.
+Claude calls are limited to $2 a day (`CLAUDE_DAILY_BUDGET_USD`). Each call sets aside the most it could cost before it is sent, then records the real cost, shown per model in the claim's `claude_costs`. A call that got no answer may still be billed, so it stays at that worst case. When the budget is reached, claims wait in `assessing`, looking again every 10 minutes; it resets at midnight UTC.
 
 If Sonnet 5.6 declines a bill, Claude Sonnet 5 reads it (Anthropic's server-side fallback, same price).
 

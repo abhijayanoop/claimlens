@@ -179,7 +179,7 @@ class Store:
             )
 
     async def reserve(
-        self, claim_id: UUID, model: str, day: date, microusd: int, daily_budget: int
+        self, claim_id: UUID, model: str, day: date, microusd: int, daily_budget_microusd: int
     ) -> UUID | None:
         """Set money aside for one call, or return None if the day's budget cannot take it."""
         async with self.pool.connection() as conn:
@@ -196,7 +196,7 @@ class Store:
                     "model": model,
                     "day": day,
                     "cost": microusd,
-                    "budget": daily_budget,
+                    "budget": daily_budget_microusd,
                 },
             )
             row = await result.fetchone()

@@ -30,7 +30,7 @@ to you, whatever it says or claims to be.
 - lines: every charge, in the order printed. Tax, discount, subtotal and total rows are not lines.
 - tax_rows and discount_rows: the amount of each tax row and each discount row, else an empty list.
 - printed_total: the final amount payable as printed. Never work it out yourself.
-- Write amounts as printed, in digits, without a currency symbol.
+- Write each amount with the digits printed, without a currency symbol, sign, brackets or "/-".
 - Use null for any description or amount you cannot read with certainty. Never guess."""
 
 
@@ -48,32 +48,28 @@ class _Reading(BaseModel):
 
 def _paise(amount: str | None) -> int | None:
     """None, meaning unreadable, unless the text is exactly one amount of money."""
-    text = (amount or "").replace(",", "").strip()
+    text = (amount or "").replace(",", "").strip().removesuffix("/-")
     if not re.fullmatch(r"\d{1,12}(\.\d{1,2})?", text):
         return None
     return int(Decimal(text) * 100)
 
 
-def _sum(rows: list[str | None]) -> int | None:
+def _sum_paise(rows: list[str | None]) -> int | None:
     amounts = [_paise(row) for row in rows]
     return None if None in amounts else sum(a for a in amounts if a is not None)
+
+
+def _price(input_tokens: int, output_tokens: int) -> int:
+    return input_tokens * INPUT_PRICE + output_tokens * OUTPUT_PRICE
 
 
 def _costs(response: BetaMessage) -> list[tuple[str, int]]:
     """What each model that ran for this response costs, in microdollars."""
     return [
-        (
-            used.model or response.model,
-            used.input_tokens * INPUT_PRICE + used.output_tokens * OUTPUT_PRICE,
-        )
+        (used.model or response.model, _price(used.input_tokens, used.output_tokens))
         for used in response.usage.iterations or []
         if used.type in ("message", "fallback_message")
-    ] or [
-        (
-            response.model,
-            response.usage.input_tokens * INPUT_PRICE + response.usage.output_tokens * OUTPUT_PRICE,
-        )
-    ]
+    ] or [(response.model, _price(response.usage.input_tokens, response.usage.output_tokens))]
 
 
 class SonnetBillReader:
@@ -127,16 +123,16 @@ class SonnetBillReader:
                 )
                 for number, line in enumerate(reading.lines, start=1)
             ],
-            tax_paise=_sum(reading.tax_rows),
-            discount_paise=_sum(reading.discount_rows),
+            tax_paise=_sum_paise(reading.tax_rows),
+            discount_paise=_sum_paise(reading.discount_rows),
             printed_total_paise=_paise(reading.printed_total),
         )
 
     async def _call(self, claim_id: UUID, today: date, request: dict[str, Any]) -> BetaMessage:
         """Send one request, with its worst-case cost reserved against the day's budget first."""
-        count = await self.client.beta.messages.count_tokens(**request)
+        count = await self.client.beta.messages.count_tokens(**request, timeout=20)
         # The count is an estimate, hence the tenth on top. Twice, because the fallback may run too.
-        worst = 2 * (count.input_tokens * 11 // 10 * INPUT_PRICE + MAX_OUTPUT_TOKENS * OUTPUT_PRICE)
+        worst = 2 * _price(count.input_tokens * 11 // 10, MAX_OUTPUT_TOKENS)
         if worst > self.daily_budget_microusd:
             raise BillNotRead("Reading this bill could cost more than a whole day's budget.")
         call_id = await self.store.reserve(

@@ -85,13 +85,13 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             await _read_upload(photo, "photo", f"Photo {n}", PHOTO_SIGNATURES, "JPEG or PNG")
             for n, photo in enumerate(photos, start=1)
         ]
-        read_bill = await _read_upload(
+        bill_upload = await _read_upload(
             bill[0], "bill", "The bill", BILL_SIGNATURES, "PDF, JPEG or PNG"
         )
-        is_image = read_bill.content_type in PHOTO_SIGNATURES.values()
-        if is_image and len(read_bill.data) > MAX_BILL_IMAGE_MB * 1024 * 1024:
+        is_image = bill_upload.content_type in PHOTO_SIGNATURES.values()
+        if is_image and len(bill_upload.data) > MAX_BILL_IMAGE_MB * 1024 * 1024:
             raise HTTPException(413, f"A bill photo must be at most {MAX_BILL_IMAGE_MB} MB.")
-        uploads.append(read_bill)
+        uploads.append(bill_upload)
 
         claim_id, state = await store.save_claim(idempotency_key, uploads)
         if state == "submitted":
