@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.env
+
+# Never committed: the dataset, model weights and private photos
+/datasets/
+/weights/
+/uploads/
+*.pt
+*.pth
+*.onnx
+*.safetensors

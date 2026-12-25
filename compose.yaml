@@ -1,0 +1,69 @@
+name: claimlens
+
+# There is no login, so every published port is bound to 127.0.0.1.
+
+x-app: &app
+  build: .
+  image: claimlens
+  init: true
+  restart: unless-stopped
+  environment:
+    DATABASE_URL: postgresql://claimlens:claimlens@db/claimlens
+    TEMPORAL_ADDRESS: temporal:7233
+    UPLOAD_DIR: /uploads
+    API_HOST: 0.0.0.0 # inside the container only
+    APPROVAL_LIMIT_PAISE: # passed through if set; the default is in approval.py
+  volumes:
+    - uploads:/uploads
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: claimlens
+      POSTGRES_PASSWORD: claimlens
+      POSTGRES_DB: claimlens
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      # -h avoids the temporary server that runs during first-time setup.
+      test: pg_isready -h 127.0.0.1 -U claimlens
+      interval: 2s
+      retries: 30
+
+  temporal:
+    image: temporalio/temporal:1.11.0
+    command: server start-dev --ip 0.0.0.0 --db-filename /data/temporal.db
+    user: root # the data volume is owned by root
+    ports:
+      - 127.0.0.1:8233:8233
+    volumes:
+      - temporal:/data
+    healthcheck:
+      test: temporal operator cluster health
+      interval: 2s
+      retries: 30
+
+  api:
+    <<: *app
+    command: python -m claimlens.api
+    ports:
+      - 127.0.0.1:8000:8000
+    depends_on:
+      db: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+    healthcheck:
+      test: python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json')"
+      interval: 3s
+      retries: 20
+
+  worker:
+    <<: *app
+    command: python -m claimlens.worker
+    depends_on:
+      api: { condition: service_healthy } # the API creates the tables
+
+volumes:
+  db:
+  temporal:
+  uploads:
