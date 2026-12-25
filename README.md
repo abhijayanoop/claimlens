@@ -22,7 +22,7 @@ Send 1 to 10 photos (JPEG or PNG) and one bill (PDF, JPEG or PNG), up to 10 MB e
 
 A claim with no car in any photo, or nothing readable on the bill, is `refused` and says why in `refusal_reasons`; upload again as a new claim.
 
-A step that hits a technical fault is retried with backoff for up to an hour, including any time spent waiting for a worker. After that the claim is `failed`, and an operator can retry it:
+A step that hits a technical fault is retried with backoff for up to an hour. After that the claim is `failed`, and an operator can retry it:
 
 ```sh
 curl -X POST http://127.0.0.1:8000/claims/<id>/retry

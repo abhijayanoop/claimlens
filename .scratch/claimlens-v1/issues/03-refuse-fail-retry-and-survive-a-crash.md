@@ -18,7 +18,7 @@
 ## Comments
 
 - "No car" means the detector returned no detections. "Nothing readable" means the bill has no lines.
-- The hour is per step and includes time waiting for a worker, so a worker down for over an hour leaves claims `failed`, to be retried.
+- The hour is per step, counted from when the step is scheduled. A claim whose step is already scheduled when the worker is down for over an hour ends `failed`; a claim no worker has picked up yet just waits.
 - A killed worker's step is redone after the two-minute step timeout. Ticket 15's 60-90 second recording needs that shorter (for example, activity heartbeats).
 - The crash test runs on a real local Temporal server and takes about two minutes: the time-skipping server stays locked after losing a worker.
 - For ticket 07: a line checker that returns no finding for a line now ends the claim as `failed` after an hour.
