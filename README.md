@@ -1,7 +1,7 @@
 # ClaimLens
 
 Assesses vehicle damage claims by checking a repair bill against photos of the damage.
-Claude Sonnet 5.6 reads the bill. Damage detection, line checking and the reused-photo check are fakes for now, so the findings are made up: any readable bill that adds up and is within the limit is approved.
+Claude Sonnet 5.6 reads the bill. Damage detection, line checking and the reused-photo check are fakes for now (the detectors are [trained](#train-the-detectors) but not connected), so the findings are made up: any readable bill that adds up and is within the limit is approved.
 
 ## Run it
 
@@ -52,6 +52,69 @@ curl --json '{"value": "rejected", "reason": "Line 2 was never damaged."}' http:
 ```
 
 Tables are created only once, so after pulling a change to `schema.sql` run `docker compose down -v` first. This deletes all local claims.
+
+## Train the detectors
+
+Two RT-DETRv2-R18 detectors, one for damage and one for car parts, trained on the MIT-licensed [Car Parts and Damages](https://huggingface.co/datasets/DrBimmer/car-parts-and-damage-dataset) dataset by DrBimmer. They are not used by the app yet. Needs an NVIDIA GPU (measured on an 8 GB RTX 5050).
+
+```sh
+uv run --group train python training/train.py
+```
+
+This downloads the dataset to `datasets/`, writes weights to `weights/` (neither is in Git), and writes the split and scores to `training/results/`. The seed is fixed (`--seed`), so the split and the order of training repeat; GPU arithmetic is not exactly deterministic, so scores can differ slightly. A killed run carries on from its last finished epoch when the command is repeated; if the damage detector had already finished, add `--only parts`.
+
+Photos are split 70/15/15 across both label sets together. Shots that look alike (DINOv2 similarity of 0.86 or more) stay in the same split. This does not catch one car photographed from very different angles.
+
+### Detector results
+
+Measured on test photos used for neither training nor choosing the checkpoint.
+
+| Detector | Test photos | mAP@50 | mAP@50-95 |
+|---|---|---|---|
+| Damage | 113 | 0.128 | 0.069 |
+| Parts | 159 | 0.898 | 0.691 |
+
+The damage detector is weak. It finds large damage such as missing and broken parts far better than surface marks, and misses nearly all flaking, corrosion and cracks. A part it reports as undamaged may well be damaged.
+
+<details>
+<summary>Per class</summary>
+
+| Damage class | mAP@50 | mAP@50-95 |
+|---|---|---|
+| Missing part | 0.431 | 0.258 |
+| Broken part | 0.235 | 0.132 |
+| Dent | 0.142 | 0.061 |
+| Scratch | 0.083 | 0.036 |
+| Paint chip | 0.056 | 0.018 |
+| Cracked | 0.045 | 0.031 |
+| Corrosion | 0.032 | 0.016 |
+| Flaking | 0.002 | 0.001 |
+
+| Parts class | mAP@50 | mAP@50-95 |
+|---|---|---|
+| Windshield | 0.988 | 0.893 |
+| Front-door | 0.983 | 0.861 |
+| Front-wheel | 0.982 | 0.856 |
+| Back-wheel | 0.981 | 0.779 |
+| Hood | 0.981 | 0.890 |
+| Back-windshield | 0.976 | 0.845 |
+| Front-bumper | 0.975 | 0.800 |
+| Back-door | 0.961 | 0.803 |
+| Fender | 0.942 | 0.778 |
+| Rocker-panel | 0.938 | 0.699 |
+| Back-window | 0.929 | 0.654 |
+| Headlight | 0.925 | 0.733 |
+| Mirror | 0.902 | 0.544 |
+| Roof | 0.889 | 0.518 |
+| Front-window | 0.882 | 0.594 |
+| Tail-light | 0.817 | 0.538 |
+| Grille | 0.790 | 0.547 |
+| Quarter-panel | 0.771 | 0.458 |
+| License-plate | 0.755 | 0.592 |
+| Trunk | 0.753 | 0.540 |
+| Back-bumper | 0.736 | 0.591 |
+
+</details>
 
 ## Test it
 

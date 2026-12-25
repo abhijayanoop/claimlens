@@ -19,22 +19,37 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["training"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "training"]
+mypy_path = "training"
+
+[[tool.mypy.overrides]]
+module = ["torch.*", "torchvision.*", "transformers.*", "pycocotools.*", "PIL.*"]
+ignore_missing_imports = true
 
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
     "mypy>=2.5.0",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "pycocotools>=2.0.11",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.8",
     "testcontainers[postgres]>=4.16.0",
+]
+train = [
+    "scipy>=1.18.1",
+    "torch==2.11.*",
+    "torchvision==0.26.*",
+    "transformers>=5.27.1",
 ]
 
 [tool.ruff]
@@ -43,3 +58,13 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 ignore = ["B006"] # FastAPI copies list defaults
+
+# Kept out of the app image: `uv run --group train python training/train.py`
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
