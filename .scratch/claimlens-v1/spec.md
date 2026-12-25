@@ -96,7 +96,7 @@ Tax and discount rows count towards the arithmetic and are not bill lines **(ass
 
 - **Data:** [Car Parts and Damages](https://huggingface.co/datasets/DrBimmer/car-parts-and-damage-dataset), MIT licence. 814 images carry 8 damage types and 998 carry 21 parts.
 - **The dataset's two folders are swapped.** Part labels are under "Car damages dataset" and damage labels under "Car parts dataset". Check class names on load.
-- The two label sets are on different images, so train **two RT-DETRv2-R18 detectors** with one script: damage and parts. Polygons are converted to boxes.
+- The two label sets share only some images (441 photos are in both, byte for byte), so train **two RT-DETRv2-R18 detectors** with one script: damage and parts. Polygons are converted to boxes.
 - Split 70/15/15 **(assumed)**, keeping near-duplicate shots of one car in the same split.
 - Pick checkpoints on validation. Use the test split only for final numbers.
 - Images and weights stay out of Git. The README credits the dataset.

@@ -107,8 +107,10 @@ def score(
             "categories": [{"id": i} for i in ids.values()],
         }
         gold.createIndex()
-        predicted = gold.loadRes(detections) if detections else COCO()
-        if not detections:
+        if detections:
+            predicted = gold.loadRes(detections)
+        else:  # loadRes refuses an empty list
+            predicted = COCO()
             predicted.dataset = gold.dataset | {"annotations": []}
             predicted.createIndex()
         evaluation = COCOeval(gold, predicted, "bbox")

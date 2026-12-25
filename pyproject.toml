@@ -26,7 +26,8 @@ asyncio_default_test_loop_scope = "session"
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "training"]
+# train.py needs the train group: `uv run --group train mypy training`
+files = ["src", "tests", "training/dataset.py"]
 mypy_path = "training"
 
 [[tool.mypy.overrides]]

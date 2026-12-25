@@ -68,3 +68,4 @@ def test_map_is_reported_at_50_and_50_to_95_overall_and_per_class() -> None:
     assert scores["per_class"]["Scratch"] == {"map50": 1.0, "map50_95": pytest.approx(0.3)}
     assert scores["map50"] == 1.0
     assert scores["map50_95"] == pytest.approx(0.65)
+    assert score(truth, [[]], ["Dent", "Scratch"])["map50_95"] == 0.0

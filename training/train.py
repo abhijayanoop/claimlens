@@ -31,7 +31,9 @@ WEIGHTS = ROOT / "weights"
 DATASET = "DrBimmer/car-parts-and-damage-dataset"
 DATASET_REVISION = "2dbf46f7e23eb0d6f551d38e4f77a11fe9d045b9"
 DETECTOR = "PekingU/rtdetr_v2_r18vd"
+DETECTOR_REVISION = "5650961749fa93567c0d46fc7f43ea4f9e914107"
 EMBEDDER = "facebook/dinov2-small"
+EMBEDDER_REVISION = "ed25f3a31f01632728cabb09d1542f84ab7b0056"
 # Cosine similarity that counts as the same shot. Chosen by eye: at 0.86 two shots of one car still
 # match. Many matches are different cars seen from one angle, which only makes the split less even.
 NEAR_DUPLICATE = 0.86
@@ -68,8 +70,8 @@ def key(photo: Path) -> str:
 
 @torch.no_grad()
 def embed(photos: list[Path]) -> Any:
-    processor = AutoImageProcessor.from_pretrained(EMBEDDER)
-    model = AutoModel.from_pretrained(EMBEDDER).cuda().eval()
+    processor = AutoImageProcessor.from_pretrained(EMBEDDER, revision=EMBEDDER_REVISION)
+    model = AutoModel.from_pretrained(EMBEDDER, revision=EMBEDDER_REVISION).cuda().eval()
     rows = []
     for start in range(0, len(photos), 32):
         images = [Image.open(p).convert("RGB") for p in photos[start : start + 32]]
@@ -163,9 +165,10 @@ def train(
 ) -> dict[str, Any]:
     torch.manual_seed(seed)
     names = sorted({box.name for photos in splits.values() for _, boxes in photos for box in boxes})
-    processor = AutoImageProcessor.from_pretrained(DETECTOR)
+    processor = AutoImageProcessor.from_pretrained(DETECTOR, revision=DETECTOR_REVISION)
     model = AutoModelForObjectDetection.from_pretrained(
         DETECTOR,
+        revision=DETECTOR_REVISION,
         id2label=dict(enumerate(names)),
         label2id={name: i for i, name in enumerate(names)},
         ignore_mismatched_sizes=True,
@@ -279,10 +282,10 @@ def main() -> None:
 
     for kind in [args.only] if args.only else ["damage", "parts"]:
         by_key = {key(p): (p, boxes) for p, boxes in labels[kind].items()}
-        parts_of_split = {
+        kind_splits = {
             name: [by_key[k] for k in sorted(keys) if k in by_key] for name, keys in splits.items()
         }
-        result = train(kind, parts_of_split, args.epochs, args.seed)
+        result = train(kind, kind_splits, args.epochs, args.seed)
         result["invalid_boxes_dropped"] = dropped[kind]
         (RESULTS / f"{kind}.json").write_text(json.dumps(result, indent=1) + "\n", "utf-8")
         test = result["test"]

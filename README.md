@@ -61,9 +61,9 @@ Two RT-DETRv2-R18 detectors, one for damage and one for car parts, trained on th
 uv run --group train python training/train.py
 ```
 
-This downloads the dataset to `datasets/`, writes weights to `weights/` (neither is in Git), and writes the split and scores to `training/results/`. The seed is fixed (`--seed`), so the split and the order of training repeat; GPU arithmetic is not exactly deterministic, so scores can differ slightly. A killed run carries on from its last finished epoch when the command is repeated; if the damage detector had already finished, add `--only parts`.
+This downloads the dataset to `datasets/`, writes weights to `weights/` (neither is in Git), and writes the split and scores to `training/results/`. The seed is fixed (`--seed`), so the split and the order of training repeat; GPU arithmetic is not exactly deterministic, so scores can differ slightly, and a resumed run is not identical to an uninterrupted one. A killed run carries on from its last finished epoch when the command is repeated; if the damage detector had already finished, add `--only parts`.
 
-Photos are split 70/15/15 across both label sets together. Shots that look alike (DINOv2 similarity of 0.86 or more) stay in the same split. This does not catch one car photographed from very different angles.
+Photos are split 70/15/15 across both label sets together, so each detector's own share differs: damage is 588/113/113 photos, parts 680/159/159. (441 photos are in both label sets.) Shots that look alike (DINOv2 similarity of 0.86 or more) stay in the same split. This does not catch one car photographed from very different angles.
 
 ### Detector results
 
@@ -123,5 +123,6 @@ Needs [uv](https://docs.astral.sh/uv/) and a running Docker.
 ```sh
 uv run pytest
 uv run mypy
+uv run --group train mypy training  # the training script
 uv run ruff check
 ```
