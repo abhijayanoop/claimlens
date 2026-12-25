@@ -5,16 +5,24 @@ waits for its reviewer, so no timeout can decide it.
 """
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, timedelta
 from uuid import UUID
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from claimlens.approval import refusal_reasons, review_recommendation
-    from claimlens.models import Bill, Detection, Finding, Models, ReusedPhoto
+    from claimlens.models import (
+        Bill,
+        BillNotRead,
+        BudgetExhausted,
+        Detection,
+        Finding,
+        Models,
+        ReusedPhoto,
+    )
     from claimlens.store import Store
 
 STEP_TIMEOUT = timedelta(minutes=2)
@@ -22,8 +30,19 @@ STEP_TIMEOUT = timedelta(minutes=2)
 STEP = workflow.ActivityConfig(
     start_to_close_timeout=STEP_TIMEOUT,
     schedule_to_close_timeout=timedelta(hours=1),
-    retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=5)),
+    retry_policy=RetryPolicy(
+        maximum_interval=timedelta(minutes=5),
+        # By class name. The last two are Anthropic refusing a request that will never be valid.
+        non_retryable_error_types=[
+            BudgetExhausted.__name__,
+            BillNotRead.__name__,
+            "BadRequestError",
+            "RequestTooLargeError",
+        ],
+    ),
 )
+# How often a claim waiting for Claude budget looks again. The budget resets at midnight UTC.
+BUDGET_WAIT = timedelta(minutes=10)
 
 
 class Steps:
@@ -41,7 +60,9 @@ class Steps:
     @activity.defn
     async def read_bill(self, claim_id: UUID) -> Bill:
         [bill] = await self.store.uploads(claim_id, "bill")
-        return await self.models.bill_reader.read(bill)
+        # The server's clock, which is also the one a waiting claim sleeps on.
+        today = activity.info().current_attempt_scheduled_time.astimezone(UTC).date()
+        return await self.models.bill_reader.read(claim_id, today, bill)
 
     @activity.defn
     async def detect_damage(self, claim_id: UUID) -> list[Detection]:
@@ -91,7 +112,7 @@ class AssessClaim:
     async def _assess(self, claim_id: UUID) -> None:
         await workflow.execute_activity_method(Steps.start_assessing, claim_id, **STEP)
         bill, detections, reused = await asyncio.gather(
-            workflow.execute_activity_method(Steps.read_bill, claim_id, **STEP),
+            self._read_bill(claim_id),
             workflow.execute_activity_method(Steps.detect_damage, claim_id, **STEP),
             workflow.execute_activity_method(Steps.find_reused_photos, claim_id, **STEP),
         )
@@ -108,3 +129,16 @@ class AssessClaim:
             args=[claim_id, bill, findings, reused],
             **STEP,
         )
+
+    async def _read_bill(self, claim_id: UUID) -> Bill:
+        """Read the bill, waiting in `assessing` for as long as the budget does not allow it."""
+        while True:
+            try:
+                return await workflow.execute_activity_method(Steps.read_bill, claim_id, **STEP)
+            except ActivityError as error:
+                cause = error.cause
+                if not (
+                    isinstance(cause, ApplicationError) and cause.type == BudgetExhausted.__name__
+                ):
+                    raise
+            await workflow.sleep(BUDGET_WAIT)

@@ -1,11 +1,14 @@
 # ClaimLens
 
 Assesses vehicle damage claims by checking a repair bill against photos of the damage.
-Bill reading, damage detection, line checking and the reused-photo check are fakes for now, so every claim gets the same sample findings and is approved.
+Claude Sonnet 5.6 reads the bill. Damage detection, line checking and the reused-photo check are fakes for now, so the findings are made up: any readable bill that adds up and is within the limit is approved.
 
 ## Run it
 
+Reading bills needs a Claude API key, and costs money.
+
 ```sh
+export ANTHROPIC_API_KEY=...
 docker compose up --build --wait
 ```
 
@@ -16,7 +19,15 @@ curl -H "Idempotency-Key: my-first-claim" -F photos=@photo.jpg -F bill=@bill.pdf
 curl http://127.0.0.1:8000/claims/<id>
 ```
 
-Send 1 to 10 photos (JPEG or PNG) and one bill (PDF, JPEG or PNG), up to 10 MB each. Repeating a request with the same key returns the same claim.
+Send 1 to 10 photos (JPEG or PNG) and one bill (PDF, JPEG or PNG), up to 10 MB each (7 MB for a bill photo). Repeating a request with the same key returns the same claim.
+
+## Bill reading and cost
+
+A field Sonnet can't read is `null` and sends the claim to review. So does a bill that doesn't add up. Instructions written on a bill change nothing: the model only returns the bill's fields, and code decides.
+
+Claude calls are limited to $2 a day (`CLAUDE_DAILY_BUDGET_USD`). Each call sets aside the most it could cost before it is sent, then records the real cost, shown per model in the claim's `claude_costs`. When the budget is reached, claims wait in `assessing` and continue after it resets at midnight UTC.
+
+If Sonnet 5.6 declines a bill, Claude Sonnet 5 reads it (Anthropic's server-side fallback, same price).
 
 ## When a claim can't be assessed
 
@@ -32,7 +43,7 @@ A killed worker loses nothing. Its unfinished step is redone after a two-minute 
 
 ## Review a claim
 
-A claim the system can't approve waits in review until a reviewer decides it. To see that with the sample findings, start with a limit below their total, here ₹10,000: `APPROVAL_LIMIT_PAISE=1000000 docker compose up --build --wait`.
+A claim the system can't approve waits in review until a reviewer decides it. To see that with a bill it would approve, start with a limit below its total, here ₹10,000: `APPROVAL_LIMIT_PAISE=1000000 docker compose up --build --wait`.
 
 ```sh
 curl http://127.0.0.1:8000/review-queue

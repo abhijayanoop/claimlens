@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, cast
 
 import pytest
@@ -20,7 +20,7 @@ class NoCarDetector(FakeDetector):
 
 
 class BlankBillReader(FakeBillReader):
-    async def read(self, bill: Upload) -> Bill:
+    async def read(self, claim_id: uuid.UUID, today: date, bill: Upload) -> Bill:
         return Bill(lines=[], tax_paise=0, discount_paise=0, printed_total_paise=0)
 
 

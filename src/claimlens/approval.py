@@ -16,7 +16,7 @@ APPROVAL_REASON = (
 def refusal_reasons(bill: Bill, detections: list[Detection]) -> list[str]:
     """What makes a claim impossible to assess, or nothing if it can be assessed."""
     reasons = [] if detections else ["No photo shows a car. Upload photos of the damaged car."]
-    if not bill.lines:
+    if not any(line.description or line.amount_paise is not None for line in bill.lines):
         reasons.append("Nothing on the bill could be read. Upload a clearer bill.")
     return reasons
 
@@ -48,16 +48,40 @@ def review_recommendation(
         reasons.append(
             f"Photo {photo.photo_id} reuses photo {photo.original_photo_id} from another claim."
         )
-    total = sum(line.amount_paise for line in bill.lines) + bill.tax_paise - bill.discount_paise
-    if total != bill.printed_total_paise:
-        reasons.append(
-            f"The lines plus tax minus discount come to {_rupees(total)},"
-            f" but the printed total is {_rupees(bill.printed_total_paise)}."
+    unreadable = [
+        f"Line {line.line_no}'s {field}"
+        for line in bill.lines
+        for field, value in (("description", line.description), ("amount", line.amount_paise))
+        if value is None
+    ]
+    unreadable += [
+        f"The {field}"
+        for field, value in (
+            ("tax", bill.tax_paise),
+            ("discount", bill.discount_paise),
+            ("printed total", bill.printed_total_paise),
         )
+        if value is None
+    ]
+    reasons += [f"{field} is unreadable." for field in unreadable]
+
+    amounts = [line.amount_paise for line in bill.lines if line.amount_paise is not None]
+    if (
+        len(amounts) == len(bill.lines)
+        and bill.tax_paise is not None
+        and bill.discount_paise is not None
+        and bill.printed_total_paise is not None
+    ):
+        total = sum(amounts) + bill.tax_paise - bill.discount_paise
+        if total != bill.printed_total_paise:
+            reasons.append(
+                f"The lines plus tax minus discount come to {_rupees(total)},"
+                f" but the printed total is {_rupees(bill.printed_total_paise)}."
+            )
 
     # Being over the limit says nothing against the claim, so alone it still suggests approval.
     value: Literal["approve", "reject"] = "reject" if reasons else "approve"
-    if bill.printed_total_paise > limit_paise:
+    if bill.printed_total_paise is not None and bill.printed_total_paise > limit_paise:
         reasons.append(
             f"The total of {_rupees(bill.printed_total_paise)} is over"
             f" the automatic approval limit of {_rupees(limit_paise)}."

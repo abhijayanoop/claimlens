@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
@@ -176,6 +177,58 @@ class Store:
                 " WHERE id = %s AND state IN ('submitted', 'assessing')",
                 (claim_id,),
             )
+
+    async def reserve(
+        self, claim_id: UUID, model: str, day: date, microusd: int, daily_budget: int
+    ) -> UUID | None:
+        """Set money aside for one call, or return None if the day's budget cannot take it."""
+        async with self.pool.connection() as conn:
+            # One reservation at a time, so two calls can't both take the last of the budget.
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('claude_calls'))")
+            result = await conn.execute(
+                "INSERT INTO claude_calls (id, claim_id, model, day, cost_microusd)"
+                " SELECT %(id)s, %(claim)s, %(model)s, %(day)s, %(cost)s WHERE %(cost)s +"
+                " (SELECT coalesce(sum(cost_microusd), 0) FROM claude_calls WHERE day = %(day)s)"
+                " <= %(budget)s RETURNING id",
+                {
+                    "id": uuid4(),
+                    "claim": claim_id,
+                    "model": model,
+                    "day": day,
+                    "cost": microusd,
+                    "budget": daily_budget,
+                },
+            )
+            row = await result.fetchone()
+            return row["id"] if row else None
+
+    async def settle(self, call_id: UUID, costs: list[tuple[str, int]]) -> None:
+        """Replace a reservation with what each model really cost."""
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "DELETE FROM claude_calls WHERE id = %s RETURNING claim_id, day", (call_id,)
+            )
+            reservation = await result.fetchone()
+            if reservation is None:  # the claim was deleted
+                return
+            async with conn.cursor() as cursor:
+                await cursor.executemany(
+                    "INSERT INTO claude_calls (id, claim_id, model, day, cost_microusd)"
+                    " VALUES (%s, %s, %s, %s, %s)",
+                    [
+                        (uuid4(), reservation["claim_id"], model, reservation["day"], cost)
+                        for model, cost in costs
+                    ],
+                )
+
+    async def claude_costs(self, claim_id: UUID) -> list[DictRow]:
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT model, sum(cost_microusd)::bigint AS cost_microusd FROM claude_calls"
+                " WHERE claim_id = %s GROUP BY model HAVING sum(cost_microusd) > 0 ORDER BY model",
+                (claim_id,),
+            )
+            return await result.fetchall()
 
     @asynccontextmanager
     async def retrying(self, claim_id: UUID) -> AsyncIterator[None]:

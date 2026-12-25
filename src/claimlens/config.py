@@ -2,6 +2,7 @@
 
 import os
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from temporalio.client import Client
@@ -19,6 +20,7 @@ class Settings:
     upload_dir: Path
     api_host: str
     approval_limit_paise: int
+    daily_budget_microusd: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -29,6 +31,10 @@ class Settings:
             api_host=os.environ.get("API_HOST", "127.0.0.1"),
             approval_limit_paise=int(
                 os.environ.get("APPROVAL_LIMIT_PAISE", DEFAULT_APPROVAL_LIMIT_PAISE)
+            ),
+            # Given in dollars, kept in millionths of one.
+            daily_budget_microusd=int(
+                Decimal(os.environ.get("CLAUDE_DAILY_BUDGET_USD") or "2") * 1_000_000
             ),
         )
 

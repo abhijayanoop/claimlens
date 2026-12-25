@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Assesses vehicle damage claims by checking a repair bill against photos of the damage"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.25.0",
     "fastapi>=0.168.4",
     "psycopg[binary,pool]>=3.3.11",
     "pydantic>=2.14.4",

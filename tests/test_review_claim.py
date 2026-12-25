@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -22,8 +23,10 @@ class UndamagedLineChecker(FakeLineChecker):
 
 
 class WrongTotalBillReader(FakeBillReader):
-    async def read(self, bill: Upload) -> Bill:
-        return (await super().read(bill)).model_copy(update={"printed_total_paise": 1})
+    async def read(self, claim_id: uuid.UUID, today: date, bill: Upload) -> Bill:
+        return (await super().read(claim_id, today, bill)).model_copy(
+            update={"printed_total_paise": 1}
+        )
 
 
 class ReusedPhotoChecker(FakePhotoChecker):

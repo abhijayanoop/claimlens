@@ -21,6 +21,8 @@ from claimlens.workflow import AssessClaim
 
 MAX_PHOTOS = 10
 MAX_UPLOAD_MB = 10
+# Claude takes images of up to 10 MB once base64 has made them a third bigger.
+MAX_BILL_IMAGE_MB = 7
 # Room for every allowed file plus 1 MB of form overhead. Stops a huge body filling the disk.
 MAX_BODY_BYTES = ((MAX_PHOTOS + 1) * MAX_UPLOAD_MB + 1) * 1024 * 1024
 PHOTO_SIGNATURES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}
@@ -83,9 +85,13 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             await _read_upload(photo, "photo", f"Photo {n}", PHOTO_SIGNATURES, "JPEG or PNG")
             for n, photo in enumerate(photos, start=1)
         ]
-        uploads.append(
-            await _read_upload(bill[0], "bill", "The bill", BILL_SIGNATURES, "PDF, JPEG or PNG")
+        read_bill = await _read_upload(
+            bill[0], "bill", "The bill", BILL_SIGNATURES, "PDF, JPEG or PNG"
         )
+        is_image = read_bill.content_type in PHOTO_SIGNATURES.values()
+        if is_image and len(read_bill.data) > MAX_BILL_IMAGE_MB * 1024 * 1024:
+            raise HTTPException(413, f"A bill photo must be at most {MAX_BILL_IMAGE_MB} MB.")
+        uploads.append(read_bill)
 
         claim_id, state = await store.save_claim(idempotency_key, uploads)
         if state == "submitted":
@@ -153,6 +159,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             "printed_total_paise": claim["printed_total_paise"],
             "recommendation": _recommendation(claim),
             "refusal_reasons": claim["refusal_reasons"],
+            "claude_costs": await store.claude_costs(claim_id),
             "decision": claim["decision"]
             and {
                 "value": claim["decision"],

@@ -4,6 +4,7 @@ Fakes and real implementations are interchangeable behind these protocols.
 """
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Literal, Protocol
 from uuid import UUID
@@ -21,16 +22,18 @@ class Upload:
 
 
 class BillLine(BaseModel):
+    """One charge. None means the field is on the bill but could not be read."""
+
     line_no: int
-    description: str
-    amount_paise: int
+    description: str | None
+    amount_paise: int | None
 
 
 class Bill(BaseModel):
     lines: list[BillLine]
-    tax_paise: int
-    discount_paise: int
-    printed_total_paise: int
+    tax_paise: int | None
+    discount_paise: int | None
+    printed_total_paise: int | None
 
 
 class PhotoArea(BaseModel):
@@ -73,8 +76,16 @@ class Recommendation:
     reasons: list[str]
 
 
+class BudgetExhausted(Exception):
+    """No Claude call fits in what is left of today's budget. The claim waits."""
+
+
+class BillNotRead(Exception):
+    """Reading the bill cannot succeed by trying again. The claim fails."""
+
+
 class BillReader(Protocol):
-    async def read(self, bill: Upload) -> Bill: ...
+    async def read(self, claim_id: UUID, today: date, bill: Upload) -> Bill: ...
 
 
 class Detector(Protocol):

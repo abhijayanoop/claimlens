@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from datetime import date
 from typing import Any, cast
 
 import pytest
@@ -18,9 +19,9 @@ class HeldBillReader(FakeBillReader):
     def __init__(self) -> None:
         self.release = asyncio.Event()
 
-    async def read(self, bill: Upload) -> Bill:
+    async def read(self, claim_id: uuid.UUID, today: date, bill: Upload) -> Bill:
         await self.release.wait()
-        return await super().read(bill)
+        return await super().read(claim_id, today, bill)
 
 
 async def test_a_clear_claim_goes_from_submitted_through_assessing_to_approved(

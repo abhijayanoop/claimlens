@@ -1,5 +1,6 @@
 """Stand-ins for the real models. By default they describe one clear claim."""
 
+from datetime import date
 from uuid import UUID
 
 from claimlens.models import (
@@ -19,7 +20,7 @@ from claimlens.models import (
 
 
 class FakeBillReader:
-    async def read(self, bill: Upload) -> Bill:
+    async def read(self, claim_id: UUID, today: date, bill: Upload) -> Bill:
         return Bill(
             lines=[
                 BillLine(line_no=1, description="Front bumper replacement", amount_paise=8_500_00),

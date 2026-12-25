@@ -7,12 +7,13 @@ x-app: &app
   image: claimlens
   init: true
   restart: unless-stopped
-  environment:
+  environment: &env
     DATABASE_URL: postgresql://claimlens:claimlens@db/claimlens
     TEMPORAL_ADDRESS: temporal:7233
     UPLOAD_DIR: /uploads
     API_HOST: 0.0.0.0 # inside the container only
     APPROVAL_LIMIT_PAISE: # passed through if set; the default is in approval.py
+    CLAUDE_DAILY_BUDGET_USD: # passed through if set; the default is 2
   volumes:
     - uploads:/uploads
 
@@ -60,6 +61,9 @@ services:
   worker:
     <<: *app
     command: python -m claimlens.worker
+    environment:
+      <<: *env
+      ANTHROPIC_API_KEY: # only the worker calls Claude
     depends_on:
       api: { condition: service_healthy } # the API creates the tables
 

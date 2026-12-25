@@ -38,8 +38,9 @@ CREATE TABLE IF NOT EXISTS uploads (
 CREATE TABLE IF NOT EXISTS bill_lines (
     claim_id uuid NOT NULL REFERENCES claims ON DELETE CASCADE,
     line_no int NOT NULL,
-    description text NOT NULL,
-    amount_paise bigint NOT NULL,
+    -- NULL means unreadable on the bill.
+    description text,
+    amount_paise bigint,
     finding text NOT NULL
         CHECK (finding IN ('supported', 'linked', 'unsupported', 'unexplained')),
     photo_area jsonb,
@@ -52,3 +53,16 @@ CREATE TABLE IF NOT EXISTS bill_lines (
     FOREIGN KEY (claim_id, linked_line_no) REFERENCES bill_lines DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (claim_id, corrected_linked_line_no) REFERENCES bill_lines
 );
+
+-- One row for each model each Claude call was billed to. Until a call is settled its row holds the
+-- most it could cost.
+CREATE TABLE IF NOT EXISTS claude_calls (
+    id uuid PRIMARY KEY,
+    claim_id uuid NOT NULL REFERENCES claims ON DELETE CASCADE,
+    model text NOT NULL,
+    day date NOT NULL,
+    cost_microusd bigint NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS claude_calls_day ON claude_calls (day);
+CREATE INDEX IF NOT EXISTS claude_calls_claim ON claude_calls (claim_id);

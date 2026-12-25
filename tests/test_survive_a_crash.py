@@ -4,6 +4,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator
+from datetime import date
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -37,9 +38,9 @@ async def env() -> AsyncIterator[WorkflowEnvironment]:
 
 def counting_models(calls: Counter[str]) -> Models:
     class BillReader(FakeBillReader):
-        async def read(self, bill: Upload) -> Bill:
+        async def read(self, claim_id: UUID, today: date, bill: Upload) -> Bill:
             calls["read_bill"] += 1
-            return await super().read(bill)
+            return await super().read(claim_id, today, bill)
 
     class Detector(FakeDetector):
         async def detect(self, photos: list[Upload]) -> list[Detection]:
