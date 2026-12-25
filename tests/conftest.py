@@ -37,9 +37,10 @@ def pytest_asyncio_loop_factories(
 
 
 class System:
-    def __init__(self, store: Store, temporal: Client) -> None:
+    def __init__(self, store: Store, env: WorkflowEnvironment) -> None:
         self.store = store
-        self.temporal = temporal
+        self.env = env
+        temporal = self.temporal = env.client
         self.task_queue = f"test-{uuid.uuid4()}"
         self.api = self.api_with(temporal)
 
@@ -68,8 +69,8 @@ class System:
         assert response.status_code == 200, response.text
         return response.json()
 
-    async def wait_for(self, claim_id: str, state: str) -> Any:
-        deadline = time.monotonic() + 20
+    async def wait_for(self, claim_id: str, state: str, seconds: float = 20) -> Any:
+        deadline = time.monotonic() + seconds
         while (claim := await self.claim(claim_id))["state"] != state:
             assert time.monotonic() < deadline, f"still {claim['state']}, expected {state}"
             await asyncio.sleep(0.05)
@@ -83,19 +84,21 @@ def database_url() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-async def temporal() -> AsyncIterator[Client]:
+async def env() -> AsyncIterator[WorkflowEnvironment]:
     async with await WorkflowEnvironment.start_time_skipping(
         data_converter=pydantic_data_converter
     ) as env:
-        yield env.client
+        yield env
 
 
 @pytest.fixture
-async def system(database_url: str, temporal: Client, tmp_path: Path) -> AsyncIterator[System]:
+async def system(
+    database_url: str, env: WorkflowEnvironment, tmp_path: Path
+) -> AsyncIterator[System]:
     async with open_store(database_url, tmp_path) as store:
         await store.create_schema()
         async with store.pool.connection() as conn:
             await conn.execute("TRUNCATE claims CASCADE")
-        system = System(store, temporal)
+        system = System(store, env)
         async with system.api:
             yield system

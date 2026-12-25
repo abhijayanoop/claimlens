@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS claims (
     printed_total_paise bigint,
     recommendation text CHECK (recommendation IN ('approve', 'reject')),
     review_reasons text[],
+    refusal_reasons text[],
     decision text CHECK (decision IN ('approved', 'rejected')),
     decided_by text CHECK (decided_by IN ('system', 'reviewer')),
     decision_reason text,
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS claims (
     -- Only a reviewer may reject (ADR-0001).
     CHECK (NOT (decision = 'rejected' AND decided_by = 'system')),
     CHECK ((state = 'decided') = (decision IS NOT NULL)),
+    CHECK ((state = 'refused') = (refusal_reasons IS NOT NULL)),
     CHECK (num_nulls(decision, decided_by, decision_reason, decided_at) IN (0, 4))
 );
 

@@ -27,12 +27,13 @@ class NewUpload:
     data: bytes
 
 
-class NotInReviewError(Exception):
-    """A reviewer acted on a claim that is not in review."""
+class WrongStateError(Exception):
+    """An action that needs one claim state was tried on a claim that is not in it."""
 
-    def __init__(self, state: str | None) -> None:
-        super().__init__(state)
+    def __init__(self, state: str | None, needed: str) -> None:
+        super().__init__(state, needed)
         self.state = state  # None if the claim does not exist
+        self.needed = needed
 
 
 class Store:
@@ -95,7 +96,8 @@ class Store:
     async def start_assessing(self, claim_id: UUID) -> None:
         async with self.pool.connection() as conn:
             await conn.execute(
-                "UPDATE claims SET state = 'assessing' WHERE id = %s AND state = 'submitted'",
+                "UPDATE claims SET state = 'assessing'"
+                " WHERE id = %s AND state IN ('submitted', 'failed')",
                 (claim_id,),
             )
 
@@ -156,6 +158,30 @@ class Store:
                     ],
                 )
 
+    async def refuse(self, claim_id: UUID, reasons: list[str]) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE claims SET state = 'refused', refusal_reasons = %s"
+                " WHERE id = %s AND state = 'assessing'",
+                (reasons, claim_id),
+            )
+
+    async def mark_failed(self, claim_id: UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE claims SET state = 'failed'"
+                " WHERE id = %s AND state IN ('submitted', 'assessing')",
+                (claim_id,),
+            )
+
+    @asynccontextmanager
+    async def retrying(self, claim_id: UUID) -> AsyncIterator[None]:
+        """Move a failed claim back to assessing. It stays failed if the block raises."""
+        async with self.pool.connection() as conn:
+            await self._lock(conn, claim_id, "failed")
+            await conn.execute("UPDATE claims SET state = 'assessing' WHERE id = %s", (claim_id,))
+            yield
+
     async def claim(self, claim_id: UUID) -> tuple[DictRow, list[dict[str, Any]]] | None:
         async with self.pool.connection() as conn:
             result = await conn.execute("SELECT * FROM claims WHERE id = %s", (claim_id,))
@@ -182,7 +208,7 @@ class Store:
     ) -> None:
         """Record the reviewer's correction beside the original, replacing any earlier one."""
         async with self.pool.connection() as conn:
-            await self._lock_in_review(conn, claim_id)
+            await self._lock(conn, claim_id, "in_review")
             await conn.execute(
                 "UPDATE bill_lines SET corrected_finding = %s, corrected_linked_line_no = %s"
                 " WHERE claim_id = %s AND line_no = %s",
@@ -192,21 +218,21 @@ class Store:
     async def decide(self, claim_id: UUID, decision: DecisionValue, reason: str) -> None:
         """Record the reviewer's decision."""
         async with self.pool.connection() as conn:
-            await self._lock_in_review(conn, claim_id)
+            await self._lock(conn, claim_id, "in_review")
             await conn.execute(
                 "UPDATE claims SET state = 'decided', decision = %s, decided_by = 'reviewer',"
                 " decision_reason = %s, decided_at = now() WHERE id = %s",
                 (decision, reason, claim_id),
             )
 
-    async def _lock_in_review(self, conn: AsyncConnection[DictRow], claim_id: UUID) -> None:
-        """Hold the claim until the transaction ends, so that reviewers act one at a time."""
+    async def _lock(self, conn: AsyncConnection[DictRow], claim_id: UUID, needed: str) -> None:
+        """Hold the claim until the transaction ends, so that people act on it one at a time."""
         result = await conn.execute(
             "SELECT state FROM claims WHERE id = %s FOR UPDATE", (claim_id,)
         )
         claim = await result.fetchone()
-        if claim is None or claim["state"] != "in_review":
-            raise NotInReviewError(claim["state"] if claim else None)
+        if claim is None or claim["state"] != needed:
+            raise WrongStateError(claim["state"] if claim else None, needed)
 
     def _path(self, upload_id: UUID) -> Path:
         return self.upload_dir / str(upload_id)

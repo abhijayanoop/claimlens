@@ -6,11 +6,19 @@
 
 **Blocked by:** 01 (Submit a claim and get an automatic approval)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] No car in any photo, or a bill with nothing readable, leads to `refused` with a reason
-- [ ] An outage is retried with backoff for up to an hour, then the claim becomes `failed`
-- [ ] Retrying a failed claim returns it to `assessing`; retrying any other state is turned away
-- [ ] Neither refused nor failed claims appear in the review queue
-- [ ] A test kills the worker mid-assessment and shows the claim finishes without repeating completed steps
-- [ ] Running any step twice leaves the same stored result
+- [x] No car in any photo, or a bill with nothing readable, leads to `refused` with a reason
+- [x] An outage is retried with backoff for up to an hour, then the claim becomes `failed`
+- [x] Retrying a failed claim returns it to `assessing`; retrying any other state is turned away
+- [x] Neither refused nor failed claims appear in the review queue
+- [x] A test kills the worker mid-assessment and shows the claim finishes without repeating completed steps
+- [x] Running any step twice leaves the same stored result
+
+## Comments
+
+- "No car" means the detector returned no detections. "Nothing readable" means the bill has no lines.
+- The hour is per step and includes time waiting for a worker, so a worker down for over an hour leaves claims `failed`, to be retried.
+- A killed worker's step is redone after the two-minute step timeout. Ticket 15's 60-90 second recording needs that shorter (for example, activity heartbeats).
+- The crash test runs on a real local Temporal server and takes about two minutes: the time-skipping server stays locked after losing a worker.
+- For ticket 07: a line checker that returns no finding for a line now ends the claim as `failed` after an hour.

@@ -30,6 +30,8 @@ def create_worker(
             steps.read_bill,
             steps.detect_damage,
             steps.find_reused_photos,
+            steps.refuse,
+            steps.mark_failed,
             steps.check_lines,
             steps.finish_assessment,
         ],

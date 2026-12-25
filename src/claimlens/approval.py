@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from claimlens.models import Bill, Finding, Recommendation, ReusedPhoto
+from claimlens.models import Bill, Detection, Finding, Recommendation, ReusedPhoto
 
 # Total up to which the system may approve on its own: ₹50,000.
 DEFAULT_APPROVAL_LIMIT_PAISE = 50_000_00
@@ -11,6 +11,14 @@ APPROVAL_REASON = (
     "Every bill line is supported or linked, no photo is reused, the bill adds up"
     " and the total is within the automatic approval limit."
 )
+
+
+def refusal_reasons(bill: Bill, detections: list[Detection]) -> list[str]:
+    """What makes a claim impossible to assess, or nothing if it can be assessed."""
+    reasons = [] if detections else ["No photo shows a car. Upload photos of the damaged car."]
+    if not bill.lines:
+        reasons.append("Nothing on the bill could be read. Upload a clearer bill.")
+    return reasons
 
 
 def review_recommendation(

@@ -1,7 +1,7 @@
 """The assessment of one claim. The claim ID is the workflow ID.
 
-It ends when the claim is approved or in review. Nothing runs while a claim waits for its
-reviewer, so no timeout can decide it.
+It ends when the claim is approved, in review, refused or failed. Nothing runs while a claim
+waits for its reviewer, so no timeout can decide it.
 """
 
 import asyncio
@@ -9,13 +9,21 @@ from datetime import timedelta
 from uuid import UUID
 
 from temporalio import activity, workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from claimlens.approval import review_recommendation
+    from claimlens.approval import refusal_reasons, review_recommendation
     from claimlens.models import Bill, Detection, Finding, Models, ReusedPhoto
     from claimlens.store import Store
 
 STEP_TIMEOUT = timedelta(minutes=2)
+# How each step of the assessment is retried. The hour includes time spent waiting for a worker.
+STEP = workflow.ActivityConfig(
+    start_to_close_timeout=STEP_TIMEOUT,
+    schedule_to_close_timeout=timedelta(hours=1),
+    retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=5)),
+)
 
 
 class Steps:
@@ -45,6 +53,14 @@ class Steps:
         return await self.models.photo_checker.find_reused(claim_id, photos)
 
     @activity.defn
+    async def refuse(self, claim_id: UUID, reasons: list[str]) -> None:
+        await self.store.refuse(claim_id, reasons)
+
+    @activity.defn
+    async def mark_failed(self, claim_id: UUID) -> None:
+        await self.store.mark_failed(claim_id)
+
+    @activity.defn
     async def check_lines(
         self, claim_id: UUID, bill: Bill, detections: list[Detection]
     ) -> list[Finding]:
@@ -63,27 +79,32 @@ class Steps:
 class AssessClaim:
     @workflow.run
     async def run(self, claim_id: UUID) -> None:
-        await workflow.execute_activity_method(
-            Steps.start_assessing, claim_id, start_to_close_timeout=STEP_TIMEOUT
-        )
+        try:
+            await self._assess(claim_id)
+        except ActivityError:
+            # No time limit here: the outage that failed the step may still be going on.
+            await workflow.execute_activity_method(
+                Steps.mark_failed, claim_id, start_to_close_timeout=STEP_TIMEOUT
+            )
+            raise
+
+    async def _assess(self, claim_id: UUID) -> None:
+        await workflow.execute_activity_method(Steps.start_assessing, claim_id, **STEP)
         bill, detections, reused = await asyncio.gather(
-            workflow.execute_activity_method(
-                Steps.read_bill, claim_id, start_to_close_timeout=STEP_TIMEOUT
-            ),
-            workflow.execute_activity_method(
-                Steps.detect_damage, claim_id, start_to_close_timeout=STEP_TIMEOUT
-            ),
-            workflow.execute_activity_method(
-                Steps.find_reused_photos, claim_id, start_to_close_timeout=STEP_TIMEOUT
-            ),
+            workflow.execute_activity_method(Steps.read_bill, claim_id, **STEP),
+            workflow.execute_activity_method(Steps.detect_damage, claim_id, **STEP),
+            workflow.execute_activity_method(Steps.find_reused_photos, claim_id, **STEP),
         )
+        if reasons := refusal_reasons(bill, detections):
+            await workflow.execute_activity_method(Steps.refuse, args=[claim_id, reasons], **STEP)
+            return
         findings = await workflow.execute_activity_method(
             Steps.check_lines,
             args=[claim_id, bill, detections],
-            start_to_close_timeout=STEP_TIMEOUT,
+            **STEP,
         )
         await workflow.execute_activity_method(
             Steps.finish_assessment,
             args=[claim_id, bill, findings, reused],
-            start_to_close_timeout=STEP_TIMEOUT,
+            **STEP,
         )

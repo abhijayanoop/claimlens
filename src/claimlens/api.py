@@ -10,13 +10,13 @@ from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
 from temporalio.client import Client
-from temporalio.common import WorkflowIDReusePolicy
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError
 
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
 from claimlens.models import DecisionValue, FindingValue
-from claimlens.store import NewUpload, NotInReviewError, Store, UploadKind, open_store
+from claimlens.store import NewUpload, Store, UploadKind, WrongStateError, open_store
 from claimlens.workflow import AssessClaim
 
 MAX_PHOTOS = 10
@@ -61,12 +61,12 @@ def _recommendation(claim: dict[str, Any]) -> dict[str, Any] | None:
 def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> FastAPI:
     app = FastAPI(title="ClaimLens")
 
-    @app.exception_handler(NotInReviewError)
-    async def not_in_review(request: Request, error: NotInReviewError) -> JSONResponse:
+    @app.exception_handler(WrongStateError)
+    async def wrong_state(request: Request, error: WrongStateError) -> JSONResponse:
         if error.state is None:
             return JSONResponse({"detail": "No claim has this ID."}, 404)
-        state = error.state.replace("_", " ")
-        return JSONResponse({"detail": f"This claim is {state}, not in review."}, 409)
+        state, needed = (s.replace("_", " ") for s in (error.state, error.needed))
+        return JSONResponse({"detail": f"This claim is {state}, not {needed}."}, 409)
 
     @app.post("/claims", status_code=202, max_body_size=MAX_BODY_BYTES)
     async def submit_claim(
@@ -89,27 +89,34 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
 
         claim_id, state = await store.save_claim(idempotency_key, uploads)
         if state == "submitted":
-            await _start_assessment(claim_id)
+            await _start_assessment(
+                claim_id,
+                WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                "The claim is saved but its assessment could not start."
+                " Submit it again with the same Idempotency-Key.",
+            )
         return {"id": claim_id, "state": state}
 
-    async def _start_assessment(claim_id: UUID) -> None:
+    async def _start_assessment(
+        claim_id: UUID,
+        reuse: WorkflowIDReusePolicy,
+        unavailable: str,
+        conflict: WorkflowIDConflictPolicy = WorkflowIDConflictPolicy.UNSPECIFIED,
+    ) -> None:
         try:
             await temporal.start_workflow(
                 AssessClaim.run,
                 claim_id,
                 id=str(claim_id),
                 task_queue=task_queue,
-                id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                id_reuse_policy=reuse,
+                id_conflict_policy=conflict,
                 rpc_timeout=timedelta(seconds=10),
             )
         except WorkflowAlreadyStartedError:
             pass
         except RPCError as error:
-            raise HTTPException(
-                503,
-                "The claim is saved but its assessment could not start."
-                " Submit it again with the same Idempotency-Key.",
-            ) from error
+            raise HTTPException(503, unavailable) from error
 
     @app.get("/claims/{claim_id}")
     async def get_claim(claim_id: UUID) -> dict[str, Any]:
@@ -145,6 +152,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             "discount_paise": claim["discount_paise"],
             "printed_total_paise": claim["printed_total_paise"],
             "recommendation": _recommendation(claim),
+            "refusal_reasons": claim["refusal_reasons"],
             "decision": claim["decision"]
             and {
                 "value": claim["decision"],
@@ -153,6 +161,18 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
                 "decided_at": claim["decided_at"],
             },
         }
+
+    @app.post("/claims/{claim_id}/retry", status_code=202)
+    async def retry_claim(claim_id: UUID) -> dict[str, Any]:
+        async with store.retrying(claim_id):
+            # The run that failed the claim may not have closed yet, so it is ended first.
+            await _start_assessment(
+                claim_id,
+                WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                "The assessment could not start, so the claim is still failed. Retry it again.",
+                WorkflowIDConflictPolicy.TERMINATE_EXISTING,
+            )
+        return await get_claim(claim_id)
 
     @app.get("/review-queue")
     async def review_queue() -> list[dict[str, Any]]:
@@ -172,7 +192,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
         claim = await get_claim(claim_id)
         # Checked first because a claim still being assessed has no lines yet.
         if claim["state"] != "in_review":
-            raise NotInReviewError(claim["state"])
+            raise WrongStateError(claim["state"], "in_review")
         current = {
             line["line_no"]: (line["correction"] or line)["finding"] for line in claim["findings"]
         }
