@@ -12,7 +12,7 @@ export ANTHROPIC_API_KEY=...
 docker compose up --build --wait
 ```
 
-The detectors run on the CPU. With an NVIDIA GPU, use `docker compose -f compose.yaml -f compose.gpu.yaml up --build --wait`. The first build downloads torch, which is several GB.
+In Docker the detectors run on the CPU. The first build downloads torch, so it takes a while.
 
 The API is at http://127.0.0.1:8000/docs and the Temporal UI at http://127.0.0.1:8233. Both listen on localhost only.
 
@@ -67,7 +67,7 @@ Tables are created only once, so after pulling a change to `schema.sql` run `doc
 
 ## Train the detectors
 
-Two RT-DETRv2-R18 detectors, one for damage and one for car parts, trained on the MIT-licensed [Car Parts and Damages](https://huggingface.co/datasets/DrBimmer/car-parts-and-damage-dataset) dataset by DrBimmer. Needs an NVIDIA GPU (measured on an 8 GB RTX 5050).
+Two RT-DETRv2-R18 detectors, one for damage and one for car parts, trained on the MIT-licensed [Car Parts and Damages](https://huggingface.co/datasets/DrBimmer/car-parts-and-damage-dataset) dataset by DrBimmer. Needs Windows with an NVIDIA GPU (measured on an 8 GB RTX 5050).
 
 ```sh
 uv run --group train python training/train.py

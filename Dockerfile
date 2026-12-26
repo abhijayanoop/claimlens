@@ -6,7 +6,7 @@ ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
 
 # The detector service, with torch. Its weights are mounted, not copied in.
 FROM base AS detector
-# Torch is several GB: the cache mount keeps it out of the image and survives a failed build.
+# Torch is large: the cache mount keeps its download out of the image and survives a failed build.
 ENV UV_LINK_MODE=copy UV_HTTP_RETRIES=10
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --group detector --no-install-project

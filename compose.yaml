@@ -49,7 +49,7 @@ services:
       interval: 2s
       retries: 30
 
-  # Not published: only the worker asks it anything. CPU unless compose.gpu.yaml is added.
+  # Not published: only the worker asks it anything. Runs on the CPU.
   detector:
     build: { context: ., target: detector }
     image: claimlens-detector
