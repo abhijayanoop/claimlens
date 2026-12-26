@@ -1,6 +1,7 @@
 """The business record: claims in PostgreSQL, uploaded files on disk."""
 
 import asyncio
+import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from claimlens.models import (
     Finding,
     FindingValue,
     Recommendation,
+    ReusedPhoto,
     Upload,
 )
 
@@ -74,10 +76,17 @@ class Store:
             if claim is not None:
                 async with conn.cursor() as cursor:
                     await cursor.executemany(
-                        "INSERT INTO uploads (id, claim_id, kind, position, content_type)"
-                        " VALUES (%s, %s, %s, %s, %s)",
+                        "INSERT INTO uploads (id, claim_id, kind, position, content_type, sha256)"
+                        " VALUES (%s, %s, %s, %s, %s, %s)",
                         [
-                            (upload_id, claim["id"], upload.kind, position, upload.content_type)
+                            (
+                                upload_id,
+                                claim["id"],
+                                upload.kind,
+                                position,
+                                upload.content_type,
+                                hashlib.sha256(upload.data).hexdigest(),
+                            )
                             for position, (upload_id, upload) in enumerate(saved)
                         ],
                     )
@@ -98,10 +107,59 @@ class Store:
                 " ORDER BY position",
                 (claim_id, kind),
             )
-            return [
-                Upload(row["id"], self._path(row["id"]), row["content_type"])
-                for row in await result.fetchall()
-            ]
+            return [self._upload(row) for row in await result.fetchall()]
+
+    async def photo(self, photo_id: UUID) -> Upload | None:
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT id, content_type FROM uploads WHERE id = %s AND kind = 'photo'",
+                (photo_id,),
+            )
+            row = await result.fetchone()
+            return self._upload(row) if row else None
+
+    async def save_embeddings(self, embeddings: list[tuple[UUID, list[float] | None]]) -> None:
+        async with self.pool.connection() as conn, conn.cursor() as cursor:
+            await cursor.executemany(
+                "UPDATE uploads SET embedding = %s::vector WHERE id = %s",
+                [(vector and str(vector), upload_id) for upload_id, vector in embeddings],
+            )
+
+    async def photo_with_hash(self, claim_id: UUID, sha256: str) -> Upload | None:
+        """The earliest photo of this very file in another claim that was not refused."""
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT u.id, u.content_type FROM uploads u JOIN claims c ON c.id = u.claim_id"
+                " WHERE u.kind = 'photo' AND u.sha256 = %s AND u.claim_id <> %s"
+                " AND c.state <> 'refused' ORDER BY c.submitted_at, u.position LIMIT 1",
+                (sha256, claim_id),
+            )
+            row = await result.fetchone()
+            return self._upload(row) if row else None
+
+    async def similar_photos(
+        self, claim_id: UUID, embedding: list[float], at_least: float
+    ) -> list[Upload]:
+        """Photos in other claims that look most alike, closest first."""
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT u.id, u.content_type FROM uploads u JOIN claims c ON c.id = u.claim_id"
+                " WHERE u.embedding IS NOT NULL AND u.claim_id <> %(claim)s"
+                " AND c.state <> 'refused' AND 1 - (u.embedding <=> %(like)s::vector) >= %(least)s"
+                " ORDER BY u.embedding <=> %(like)s::vector, c.submitted_at LIMIT 20",
+                {"claim": claim_id, "like": str(embedding), "least": at_least},
+            )
+            return [self._upload(row) for row in await result.fetchall()]
+
+    async def save_reused_photos(self, claim_id: UUID, reused: list[ReusedPhoto]) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE claims SET reused_photos = %s WHERE id = %s AND state = 'assessing'",
+                (Jsonb([photo.model_dump(mode="json") for photo in reused]), claim_id),
+            )
+
+    def _upload(self, row: DictRow) -> Upload:
+        return Upload(row["id"], self._path(row["id"]), row["content_type"])
 
     # shortcut: the step writes do not check which workflow run sent them, so one that lands after
     # its run failed the claim can undo a retry, or leave it assessing with nothing running.

@@ -19,6 +19,10 @@ x-app: &app
     DAMAGE_CONFIDENCE: # these three are passed through if set; the defaults are in damage.py
     PART_CONFIDENCE:
     PART_OVERLAP:
+    PHOTO_SIMILARITY: # these four are passed through if set; the defaults are in photos.py
+    PHOTO_KEYPOINTS:
+    PHOTO_KEYPOINT_SHARE:
+    PHOTO_KEYPOINT_CHECK: # "off" lets the DINOv2 shortlist decide alone, for the evaluation
   volumes:
     - uploads:/uploads
 

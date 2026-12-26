@@ -7,7 +7,7 @@ from uuid import UUID
 
 import uvicorn
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, StringConstraints
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
@@ -137,6 +137,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             "submitted_at": claim["submitted_at"],
             "photos": [{"id": p.id, "content_type": p.content_type} for p in photos],
             "detections": claim["detections"],
+            "reused_photos": claim["reused_photos"],
             "findings": [
                 {
                     "line_no": line["line_no"],
@@ -171,6 +172,13 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
                 "decided_at": claim["decided_at"],
             },
         }
+
+    @app.get("/photos/{photo_id}")
+    async def get_photo(photo_id: UUID) -> FileResponse:
+        photo = await store.photo(photo_id)
+        if photo is None:
+            raise HTTPException(404, "No photo has this ID.")
+        return FileResponse(photo.path, media_type=photo.content_type)
 
     @app.post("/claims/{claim_id}/retry", status_code=202)
     async def retry_claim(claim_id: UUID) -> dict[str, Any]:

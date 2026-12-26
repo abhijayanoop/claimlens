@@ -142,7 +142,7 @@ async def test_the_detector_service_places_boxes_on_the_upright_photo(tmp_path: 
     exif = Image.Exif()
     exif[0x0112] = 6  # stored lying on its side, as phones do
     Image.new("RGB", (200, 100)).save(photo, "JPEG", exif=exif)
-    app = create_detector_app(find, "v7")
+    app = create_detector_app(find, "v7", lambda image: [0.0])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://d") as client:
         upload = Upload(uuid4(), photo, "image/jpeg")
         found = await DetectorService(client).detect([upload])
@@ -158,9 +158,31 @@ async def test_the_detector_service_places_boxes_on_the_upright_photo(tmp_path: 
 async def test_a_photo_that_cannot_be_opened_shows_nothing(tmp_path: Path) -> None:
     photo = tmp_path / "photo"
     photo.write_bytes(b"\xff\xd8\xff\xe0 not really a photo")
-    app = create_detector_app(lambda image: ([("Hood", 0.9, 0, 0, 1, 1)], []), "v7")
+    app = create_detector_app(
+        lambda image: ([("Hood", 0.9, 0, 0, 1, 1)], []), "v7", lambda image: [1.0]
+    )
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://d") as client:
-        found = await DetectorService(client).detect([Upload(uuid4(), photo, "image/jpeg")])
+        service = DetectorService(client)
+        upload = Upload(uuid4(), photo, "image/jpeg")
+        found = await service.detect([upload])
+        embedding = await service.embed(upload)
 
     assert found == Detections(model_version="v7", parts=[], damage=[])
+    assert embedding is None
+
+
+async def test_the_detector_service_embeds_the_upright_photo(tmp_path: Path) -> None:
+    photo = tmp_path / "photo"
+    exif = Image.Exif()
+    exif[0x0112] = 6  # stored lying on its side
+    Image.new("RGB", (200, 100)).save(photo, "JPEG", exif=exif)
+    app = create_detector_app(
+        lambda image: ([], []), "v7", lambda image: [float(image.width), float(image.height)]
+    )
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://d") as client:
+        upload = Upload(uuid4(), photo, "image/jpeg")
+        embedding = await DetectorService(client).embed(upload)
+
+    assert embedding == [100.0, 200.0]

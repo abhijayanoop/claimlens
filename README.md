@@ -1,13 +1,14 @@
 # ClaimLens
 
 Assesses vehicle damage claims by checking a repair bill against photos of the damage.
-Claude Sonnet 5.6 reads the bill and checks each line against the photos, Claude Opus 5.6 takes a second look at disputed lines, and two [trained](#train-the-detectors) detectors find car parts and damage in them. The reused-photo check is a fake for now, so a reused photo is not caught.
+Claude Sonnet 5.6 reads the bill and checks each line against the photos, Claude Opus 5.6 takes a second look at disputed lines, and two [trained](#train-the-detectors) detectors find car parts and damage in them. A photo already used in another claim [sends the claim to review](#reused-photos).
 
 ## Run it
 
-Reading bills and checking lines need a Claude API key, and costs money. The detectors need their weights in `weights/`, which are not in Git, so [train them](#train-the-detectors) first.
+Reading bills and checking lines need a Claude API key, and costs money. The detectors need their weights in `weights/`, which are not in Git, so [train them](#train-the-detectors) first. The reused-photo check also needs DINOv2 there:
 
 ```sh
+uv run --group detector hf download facebook/dinov2-small --revision ed25f3a31f01632728cabb09d1542f84ab7b0056 --local-dir weights/dinov2 --exclude pytorch_model.bin
 export ANTHROPIC_API_KEY=...
 docker compose up --build --wait
 ```
@@ -55,6 +56,23 @@ A claim's `detections` lists what was found, each with a confidence and an `area
 | `DAMAGE_CONFIDENCE` | 0.35 | Damage below this is dropped |
 | `PART_CONFIDENCE` | 0.5 | Parts below this are dropped |
 | `PART_OVERLAP` | 0.5 | Share of a damage box that must be on a part to count for it |
+
+## Reused photos
+
+A photo already in another claim sends the claim to review. Claims that were refused don't count; claims in any other state do. A photo repeated within one claim is counted once and is not a reuse.
+
+The check runs in order: the same file (by hash), then the 20 photos of other claims that DINOv2 finds most alike, then SIFT keypoint matching to confirm one. The claim's `reused_photos` pairs each reused photo with the original, and `GET /photos/<photo_id>` serves either.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PHOTO_SIMILARITY` | 0.4 | DINOv2 similarity that puts a photo on the shortlist |
+| `PHOTO_KEYPOINTS` | 15 | Fewest keypoints that must line up |
+| `PHOTO_KEYPOINT_SHARE` | 0.1 | Share of keypoints that must line up, of the photo with fewer |
+| `PHOTO_KEYPOINT_CHECK` | on | `off` lets the shortlist decide alone, for the evaluation; raise `PHOTO_SIMILARITY` with it |
+
+The defaults come from 150 dataset photos, each edited six ways (recompressed, resized, cropped): an edited copy lined up at least 0.12 of its keypoints. Against the 10 most similar photos of each, the highest share between different cars was 0.09. Those cars stood in front of the same yard posters, with over 80 points in common, which is why a count alone is not enough. Only two pairs scored higher, and they are the same shot.
+
+Limits: mirrored copies are not caught, nor is a near copy of a claim that was never checked (an exact copy is). Two shots of one car from almost the same spot can be flagged.
 
 ## When a claim can't be assessed
 

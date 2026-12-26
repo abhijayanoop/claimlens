@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS claims (
     refusal_reasons text[],
     -- The boxes that passed the cut-offs, each part's status and the model version.
     detections jsonb,
+    -- Which of the claim's photos are in another claim, and which photo each one copies.
+    reused_photos jsonb NOT NULL DEFAULT '[]',
     decision text CHECK (decision IN ('approved', 'rejected')),
     decided_by text CHECK (decided_by IN ('system', 'reviewer')),
     decision_reason text,
@@ -34,6 +36,9 @@ CREATE TABLE IF NOT EXISTS uploads (
     kind text NOT NULL CHECK (kind IN ('photo', 'bill')),
     position int NOT NULL,
     content_type text NOT NULL,
+    sha256 text NOT NULL,
+    -- How a photo looks, from DINOv2. NULL until the claim is checked, and on the bill.
+    embedding vector,
     UNIQUE (claim_id, kind, position)
 );
 
@@ -59,6 +64,10 @@ CREATE TABLE IF NOT EXISTS bill_lines (
     FOREIGN KEY (claim_id, linked_line_no) REFERENCES bill_lines DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (claim_id, corrected_linked_line_no) REFERENCES bill_lines
 );
+
+-- shortcut: the shortlist compares every photo; give embedding a fixed size and an HNSW index
+-- when that gets slow.
+CREATE INDEX IF NOT EXISTS uploads_sha256 ON uploads (sha256);
 
 -- One row for each model each Claude call was billed to. Until a call is settled its row holds the
 -- most it could cost.

@@ -12,8 +12,8 @@ from claimlens.claude import OpusLineRechecker, SonnetBillReader, SonnetLineChec
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
 from claimlens.damage import DEFAULT_CUTOFFS, Cutoffs
 from claimlens.detector_client import DetectorService
-from claimlens.fakes import fake_models
 from claimlens.models import Models
+from claimlens.photos import PhotoMatcher
 from claimlens.store import Store, open_store
 from claimlens.workflow import AssessClaim, Steps
 
@@ -58,10 +58,17 @@ async def main() -> None:
         reader = SonnetBillReader(client, store, settings.daily_budget_microusd)
         checker = SonnetLineChecker(client, store, settings.daily_budget_microusd)
         rechecker = OpusLineRechecker(client, store, settings.daily_budget_microusd)
+        detector = DetectorService(http)
         worker = create_worker(
             temporal,
             store,
-            fake_models(reader, DetectorService(http), checker, line_rechecker=rechecker),
+            Models(
+                bill_reader=reader,
+                detector=detector,
+                line_checker=checker,
+                line_rechecker=rechecker,
+                photo_checker=PhotoMatcher(store, detector, settings.match_cutoffs),
+            ),
             approval_limit_paise=settings.approval_limit_paise,
             cutoffs=settings.cutoffs,
             opus_recheck=settings.opus_recheck,

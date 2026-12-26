@@ -1,4 +1,4 @@
-"""The detector service: finds car parts and damage in one photo at a time.
+"""The detector service: finds car parts and damage in one photo at a time, and embeds it.
 
 It returns every box with its confidence. The worker decides which ones count. Torch is imported
 only when the models load, so the rest of the app and its tests don't need it.
@@ -20,6 +20,8 @@ from PIL import Image, ImageOps
 Found = tuple[str, float, float, float, float, float]
 # The parts and the damage in one upright RGB photo.
 Find = Callable[[Image.Image], tuple[list[Found], list[Found]]]
+# A vector that is close for upright RGB photos that look alike.
+Embed = Callable[[Image.Image], list[float]]
 
 
 def open_upright(source: Path | io.BytesIO) -> Image.Image | None:
@@ -46,7 +48,7 @@ def _fractions(boxes: list[Found], width: int, height: int) -> list[dict[str, An
     return placed
 
 
-def create_detector_app(find: Find, model_version: str) -> FastAPI:
+def create_detector_app(find: Find, model_version: str, embed: Embed) -> FastAPI:
     app = FastAPI(title="ClaimLens detector")
     one_at_a_time = threading.Lock()  # one photo on the GPU at once, whatever the claims
 
@@ -70,13 +72,26 @@ def create_detector_app(find: Find, model_version: str) -> FastAPI:
             "damage": _fractions(damage, *image.size),
         }
 
+    @app.post("/embed")
+    def embed_photo(
+        photo: Annotated[bytes, Body(media_type="application/octet-stream")],
+    ) -> dict[str, Any]:
+        image = open_upright(io.BytesIO(photo))
+        if image is None:
+            return {"embedding": None}
+        with one_at_a_time:
+            return {"embedding": embed(image)}
+
     return app
 
 
-def load_models(weights: Path) -> tuple[Find, str]:
-    """Both detectors, on the GPU if there is one, and a version naming their exact weights."""
+def load_models(weights: Path) -> tuple[Find, str, Embed]:
+    """Both detectors and DINOv2, on the GPU if there is one.
+
+    The version names the detectors' exact weights.
+    """
     import torch
-    from transformers import AutoImageProcessor, AutoModelForObjectDetection
+    from transformers import AutoImageProcessor, AutoModel, AutoModelForObjectDetection
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     loaded, versions = [], []
@@ -105,18 +120,31 @@ def load_models(weights: Path) -> tuple[Find, str]:
             )
         ]
 
+    folder = weights / "dinov2"
+    if not (folder / "model.safetensors").is_file():
+        raise SystemExit(f"No DINOv2 weights in {folder}. Download them first; see the README.")
+    embedder = AutoModel.from_pretrained(folder).to(device).eval()
+    embedder_processor = AutoImageProcessor.from_pretrained(folder)
+
+    def embed(image: Image.Image) -> list[float]:
+        with torch.no_grad():
+            inputs = embedder_processor(images=image, return_tensors="pt").to(device)
+            # The class token, as the training split uses it.
+            vector: list[float] = embedder(**inputs).last_hidden_state[0, 0].tolist()
+        return vector
+
     def find(image: Image.Image) -> tuple[list[Found], list[Found]]:
         parts, damage = (find_one(model, processor, image) for model, processor in loaded)
         return parts, damage
 
     print(f"Detectors {' '.join(versions)} on {device}", flush=True)
-    return find, " ".join(versions)
+    return find, " ".join(versions), embed
 
 
 def main() -> None:
-    find, version = load_models(Path(os.environ.get("WEIGHTS_DIR", "weights")))
+    find, version, embed = load_models(Path(os.environ.get("WEIGHTS_DIR", "weights")))
     host = os.environ.get("API_HOST", "127.0.0.1")
-    uvicorn.run(create_detector_app(find, version), host=host, port=8001)
+    uvicorn.run(create_detector_app(find, version, embed), host=host, port=8001)
 
 
 if __name__ == "__main__":
