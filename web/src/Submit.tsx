@@ -9,6 +9,7 @@ export default function Submit() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending) return;
     const body = new FormData(event.currentTarget);
     key.current ??= crypto.randomUUID();
     setSending(true);
@@ -42,7 +43,7 @@ export default function Submit() {
         Repair bill (PDF, JPEG or PNG)
         <input type="file" name="bill" accept="application/pdf,image/jpeg,image/png" required />
       </label>
-      <button disabled={sending}>Submit claim</button>
+      <button aria-disabled={sending}>Submit claim</button>
       {sending && <p role="status">Uploading…</p>}
       {error && <p role="alert">{error}</p>}
     </form>

@@ -105,6 +105,8 @@ export function usePolled<T>(url: string, done: (data: T) => boolean = () => fal
       } catch (failure) {
         if (stopped) return;
         setError((failure as Error).message);
+        // No such claim: asking again will not make one.
+        if (failure instanceof ApiError && [404, 422].includes(failure.status)) return;
       }
       timer = window.setTimeout(poll, 2000);
     }

@@ -278,7 +278,7 @@ test("tells a reviewer whose decision came second", async () => {
   expect(screen.getByText("Not damaged.")).toBeTruthy();
 });
 
-test("tells a reviewer when someone else decides while they are reading", async () => {
+test("says a claim was decided while it was open, blaming no one", async () => {
   let now = claim();
   api(() => [200, now]);
   open("#/claims/c1");
@@ -287,6 +287,65 @@ test("tells a reviewer when someone else decides while they are reading", async 
   now = claim(DECIDED);
   await later();
 
-  expect(screen.getByText(/Someone else already decided/)).toBeTruthy();
+  // A claimant watching their own claim sees this too.
+  expect(screen.getByText(/decided while you had it open/)).toBeTruthy();
+  expect(screen.queryByText(/Someone else/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+test("never picks the linked line for the reviewer", async () => {
+  api(() => [
+    200,
+    claim({
+      findings: [line(1, "Bumper", "supported"), line(2, "Paint", "unexplained")],
+    }),
+  ]);
+  const user = open("#/claims/c1");
+
+  await user.click(await screen.findByRole("button", { name: /Paint/ }));
+  await user.selectOptions(screen.getByLabelText("Correct finding"), "linked");
+
+  const target = screen.getByLabelText("Linked to") as HTMLSelectElement;
+  expect(target.value).toBe("");
+  expect(target.required).toBe(true);
+});
+
+test("shows a correction made elsewhere in the form, so saving cannot undo it unseen", async () => {
+  let now = claim();
+  api(() => [200, now]);
+  const user = open("#/claims/c1");
+  await user.click(await screen.findByRole("button", { name: /painting/ }));
+
+  const [first, second] = now.findings;
+  now = claim({
+    findings: [first, { ...second, correction: { finding: "unsupported", linked_line_no: null } }],
+  });
+  await later();
+
+  expect((screen.getByLabelText("Correct finding") as HTMLSelectElement).value).toBe("unsupported");
+});
+
+test("keeps the keyboard's place when a decision removes the form", async () => {
+  let now = claim();
+  api(({ method }) => {
+    if (method === "POST") now = claim(DECIDED);
+    return [200, now];
+  });
+  const user = open("#/claims/c1");
+
+  await user.type(await screen.findByLabelText("Reason"), "Not damaged.");
+  await user.click(screen.getByRole("button", { name: "Reject" }));
+
+  await screen.findByText("Not damaged.");
+  expect(document.activeElement?.textContent).toContain("Decision");
+});
+
+test("stops asking for a claim that does not exist", async () => {
+  api(() => [404, { detail: "No claim has this ID." }]);
+  open("#/claims/nope");
+  await screen.findByRole("alert");
+
+  await later();
+
+  expect(calls).toHaveLength(1);
 });

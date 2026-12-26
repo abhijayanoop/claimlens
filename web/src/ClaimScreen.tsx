@@ -1,5 +1,5 @@
 // The result of one claim. While it is in review, it is also where the reviewer works.
-import { useRef, useState, type FormEvent, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type SubmitEvent } from "react";
 import { ApiError, json, request, usePolled, type Claim, type FindingValue, type Line } from "./api";
 import { FINDINGS, STATES, date, money } from "./format";
 
@@ -13,7 +13,21 @@ export default function ClaimScreen({ id }: { id: string }) {
   const [selected, setSelected] = useState<number>();
   const seenInReview = useRef(false);
   const [decidedHere, setDecidedHere] = useState(false);
+  const [conflict, setConflict] = useState(false);
   seenInReview.current ||= claim?.state === "in_review";
+  const outline = useRef<HTMLDivElement>(null);
+  const decision = useRef<HTMLElement>(null);
+  const decided = Boolean(claim?.decision);
+
+  useEffect(() => {
+    outline.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+  // The decide form goes away with the decision; don't leave the keyboard at the top of the page.
+  useEffect(() => {
+    if (decided && seenInReview.current && document.activeElement === document.body) {
+      decision.current?.focus();
+    }
+  }, [decided]);
 
   if (!claim) {
     return error ? <p role="alert">{error}</p> : <p>Loading…</p>;
@@ -41,10 +55,15 @@ export default function ClaimScreen({ id }: { id: string }) {
         </section>
       )}
       {seenInReview.current && claim.decision && !decidedHere && (
-        <p role="alert">Someone else already decided this claim. The decision is shown below.</p>
+        <p role="alert">
+          {conflict
+            ? "Someone else already decided this claim."
+            : "This claim was decided while you had it open."}{" "}
+          The decision is shown below.
+        </p>
       )}
       {claim.decision && (
-        <section>
+        <section ref={decision} tabIndex={-1}>
           <h2>Decision</h2>
           <p>
             <strong>{claim.decision.value === "approved" ? "Approved" : "Rejected"}</strong> by the{" "}
@@ -102,15 +121,17 @@ export default function ClaimScreen({ id }: { id: string }) {
         </section>
       )}
 
-      {line && (
-        <section aria-live="polite">
-          <h2>Line {line.line_no}</h2>
-          <Evidence line={line} lines={claim.findings} photoName={photoName} />
-          {reviewing && (
-            <Correct key={line.line_no} url={url} line={line} claim={claim} onSaved={replace} />
-          )}
-        </section>
-      )}
+      <div aria-live="polite">
+        {line && (
+          <section>
+            <h2>Line {line.line_no}</h2>
+            <Evidence line={line} lines={claim.findings} photoName={photoName} />
+            {reviewing && (
+              <Correct key={line.line_no} url={url} line={line} claim={claim} onSaved={replace} />
+            )}
+          </section>
+        )}
+      </div>
 
       <section>
         <h2>Photos</h2>
@@ -123,6 +144,7 @@ export default function ClaimScreen({ id }: { id: string }) {
                   <img src={`/photos/${photo.id}`} alt={photoName(photo.id)} />
                   {area?.photo_id === photo.id && (
                     <div
+                      ref={outline}
                       className="area"
                       role="img"
                       aria-label={`Area behind line ${line?.line_no}`}
@@ -165,7 +187,14 @@ export default function ClaimScreen({ id }: { id: string }) {
         </section>
       )}
 
-      {reviewing && <Decide url={url} onDecided={replace} setDecidedHere={setDecidedHere} />}
+      {reviewing && (
+        <Decide
+          url={url}
+          onDecided={replace}
+          setDecidedHere={setDecidedHere}
+          onConflict={() => setConflict(true)}
+        />
+      )}
     </>
   );
 }
@@ -188,10 +217,17 @@ const Description = ({ line }: { line: Line }) =>
     <span className="text">{line.description}</span>
   );
 
+/** The finding and link that stand: the reviewer's correction, if there is one. */
+const current = (line: Line) =>
+  line.correction ?? {
+    finding: line.finding,
+    linked_line_no: line.evidence.linked_line_no,
+  };
+
 function Finding({ line }: { line: Line }) {
   return (
     <>
-      <strong>{FINDINGS[(line.correction ?? line).finding]}</strong>
+      <strong>{FINDINGS[current(line).finding]}</strong>
       {line.correction && <div>Corrected from {FINDINGS[line.finding]}</div>}
       {line.disputed && <div>Disputed</div>}
       {line.before_opus && <div>Before the Opus re-check: {FINDINGS[line.before_opus]}</div>}
@@ -202,10 +238,7 @@ function Finding({ line }: { line: Line }) {
 function Evidence(props: { line: Line; lines: Line[]; photoName: (id: string) => string }) {
   const { line, lines, photoName } = props;
   const { photo_area } = line.evidence;
-  const linkedTo = line.correction
-    ? line.correction.linked_line_no
-    : line.evidence.linked_line_no;
-  const linked = lines.find((each) => each.line_no === linkedTo);
+  const linked = lines.find((each) => each.line_no === current(line).linked_line_no);
   return (
     <>
       {linked && (
@@ -226,23 +259,25 @@ function Correct(props: {
   onSaved: (claim: Claim) => void;
 }) {
   const { url, line, claim, onSaved } = props;
-  const now = line.correction ?? {
-    finding: line.finding,
-    linked_line_no: line.evidence.linked_line_no,
-  };
+  const standing = current(line);
   const targets = claim.findings.filter(
-    (each) => each !== line && (each.correction ?? each).finding === "supported",
+    (each) => each !== line && current(each).finding === "supported",
   );
-  const [finding, setFinding] = useState<FindingValue>(now.finding);
-  const [target, setTarget] = useState(now.linked_line_no);
+  const [finding, setFinding] = useState<FindingValue>(standing.finding);
+  const [target, setTarget] = useState(standing.linked_line_no);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const linkedTo = targets.some((each) => each.line_no === target)
-    ? target
-    : (targets[0]?.line_no ?? null);
+  const linkedTo = targets.some((each) => each.line_no === target) ? target : null;
+
+  // A correction made elsewhere arrives by polling; show it rather than save over it unseen.
+  useEffect(() => {
+    setFinding(standing.finding);
+    setTarget(standing.linked_line_no);
+  }, [standing.finding, standing.linked_line_no]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -269,7 +304,14 @@ function Correct(props: {
       {finding === "linked" && (
         <label>
           Linked to
-          <select value={linkedTo ?? ""} onChange={(e) => setTarget(Number(e.target.value))}>
+          <select
+            required
+            value={linkedTo ?? ""}
+            onChange={(e) => setTarget(Number(e.target.value))}
+          >
+            <option value="" disabled>
+              Choose a supported line
+            </option>
             {targets.map((each) => (
               <option key={each.line_no} value={each.line_no}>
                 Line {each.line_no}: {each.description ?? "Unreadable"}
@@ -278,7 +320,7 @@ function Correct(props: {
           </select>
         </label>
       )}
-      <button disabled={saving}>Save correction</button>
+      <button aria-disabled={saving}>Save correction</button>
       {error && <p role="alert">{error}</p>}
     </form>
   );
@@ -288,13 +330,15 @@ function Decide(props: {
   url: string;
   onDecided: (claim: Claim) => void;
   setDecidedHere: (mine: boolean) => void;
+  onConflict: () => void;
 }) {
-  const { url, onDecided, setDecidedHere } = props;
+  const { url, onDecided, setDecidedHere, onConflict } = props;
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
 
   async function decide(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending) return;
     const { value } = event.nativeEvent.submitter as HTMLButtonElement;
     const reason = new FormData(event.currentTarget).get("reason");
     setSending(true);
@@ -308,6 +352,7 @@ function Decide(props: {
       setError((failure as Error).message);
       // Someone got there first: show their decision.
       if (failure instanceof ApiError && failure.status === 409) {
+        onConflict();
         await request<Claim>(url).then(onDecided, () => {});
       }
       setSending(false);
@@ -321,10 +366,10 @@ function Decide(props: {
         Reason
         <textarea name="reason" required rows={3} />
       </label>
-      <button value="approved" disabled={sending}>
+      <button value="approved" aria-disabled={sending}>
         Approve
       </button>{" "}
-      <button value="rejected" disabled={sending}>
+      <button value="rejected" aria-disabled={sending}>
         Reject
       </button>
       {error && <p role="alert">{error}</p>}
