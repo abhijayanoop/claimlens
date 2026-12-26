@@ -72,7 +72,7 @@ The check runs in order: the same file (by hash), then the 20 photos of other cl
 
 The defaults come from 150 dataset photos, each edited six ways (recompressed, resized, cropped): an edited copy lined up at least 0.12 of its keypoints. Against the 10 most similar photos of each, the highest share between different cars was 0.09. Those cars stood in front of the same yard posters, with over 80 points in common, which is why a count alone is not enough. Only two pairs scored higher, and they are the same shot.
 
-Limits: mirrored copies are not caught, nor is a near copy of a claim that was never checked (an exact copy is). Two shots of one car from almost the same spot can be flagged.
+Limits: mirrored copies are not caught, and only the 20 most alike photos are compared, so in a large history a heavily cropped copy can be missed. Two shots of one car from almost the same spot can be flagged.
 
 ## When a claim can't be assessed
 

@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS uploads (
     position int NOT NULL,
     content_type text NOT NULL,
     sha256 text NOT NULL,
-    -- How a photo looks, from DINOv2. NULL until the claim is checked, and on the bill.
+    -- How a photo looks, from DINOv2. NULL until a check needs it, and on the bill.
+    -- shortcut: the shortlist compares every photo; give this a fixed size and an HNSW index when
+    -- that gets slow.
     embedding vector,
     UNIQUE (claim_id, kind, position)
 );
@@ -65,8 +67,6 @@ CREATE TABLE IF NOT EXISTS bill_lines (
     FOREIGN KEY (claim_id, corrected_linked_line_no) REFERENCES bill_lines
 );
 
--- shortcut: the shortlist compares every photo; give embedding a fixed size and an HNSW index
--- when that gets slow.
 CREATE INDEX IF NOT EXISTS uploads_sha256 ON uploads (sha256);
 
 -- One row for each model each Claude call was billed to. Until a call is settled its row holds the

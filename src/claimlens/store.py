@@ -31,6 +31,12 @@ from claimlens.models import (
 
 UploadKind = Literal["photo", "bill"]
 
+# The photos a claim's own are compared with: those of every other claim that was not refused.
+_OTHERS_PHOTOS = (
+    "SELECT u.id, u.content_type FROM uploads u JOIN claims c ON c.id = u.claim_id"
+    " WHERE u.kind = 'photo' AND u.claim_id <> %(claim)s AND c.state <> 'refused'"
+)
+
 
 @dataclass(frozen=True)
 class NewUpload:
@@ -125,14 +131,21 @@ class Store:
                 [(vector and str(vector), upload_id) for upload_id, vector in embeddings],
             )
 
-    async def photo_with_hash(self, claim_id: UUID, sha256: str) -> Upload | None:
-        """The earliest photo of this very file in another claim that was not refused."""
+    async def unembedded_photos(self, claim_id: UUID) -> list[Upload]:
+        """Photos to compare with that have not been embedded, as their claim was never checked."""
         async with self.pool.connection() as conn:
             result = await conn.execute(
-                "SELECT u.id, u.content_type FROM uploads u JOIN claims c ON c.id = u.claim_id"
-                " WHERE u.kind = 'photo' AND u.sha256 = %s AND u.claim_id <> %s"
-                " AND c.state <> 'refused' ORDER BY c.submitted_at, u.position LIMIT 1",
-                (sha256, claim_id),
+                _OTHERS_PHOTOS + " AND u.embedding IS NULL", {"claim": claim_id}
+            )
+            return [self._upload(row) for row in await result.fetchall()]
+
+    async def photo_with_hash(self, claim_id: UUID, sha256: str) -> Upload | None:
+        """The earliest photo of this very file to compare with."""
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                _OTHERS_PHOTOS + " AND u.sha256 = %(sha256)s"
+                " ORDER BY c.submitted_at, u.position LIMIT 1",
+                {"claim": claim_id, "sha256": sha256},
             )
             row = await result.fetchone()
             return self._upload(row) if row else None
@@ -140,12 +153,12 @@ class Store:
     async def similar_photos(
         self, claim_id: UUID, embedding: list[float], at_least: float
     ) -> list[Upload]:
-        """Photos in other claims that look most alike, closest first."""
+        """The photos to compare with that look most alike, closest first."""
+        # shortcut: a heavily cropped original can be outranked by 20 other cars; raise the limit
+        # if the evaluation or a large claim history shows misses.
         async with self.pool.connection() as conn:
             result = await conn.execute(
-                "SELECT u.id, u.content_type FROM uploads u JOIN claims c ON c.id = u.claim_id"
-                " WHERE u.embedding IS NOT NULL AND u.claim_id <> %(claim)s"
-                " AND c.state <> 'refused' AND 1 - (u.embedding <=> %(like)s::vector) >= %(least)s"
+                _OTHERS_PHOTOS + " AND 1 - (u.embedding <=> %(like)s::vector) >= %(least)s"
                 " ORDER BY u.embedding <=> %(like)s::vector, c.submitted_at LIMIT 20",
                 {"claim": claim_id, "like": str(embedding), "least": at_least},
             )

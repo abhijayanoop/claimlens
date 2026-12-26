@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 from uuid import UUID
 
 import cv2
@@ -36,8 +36,11 @@ class Embedder(Protocol):
         ...
 
 
-# Where the keypoints of one photo are, and what each looks like.
-Keypoints = tuple[Any, Any]
+class Keypoints(NamedTuple):
+    """Where the keypoints of one photo are, and what each looks like."""
+
+    points: Any
+    descriptors: Any
 
 
 def keypoints(path: Path) -> Keypoints | None:
@@ -50,12 +53,12 @@ def keypoints(path: Path) -> Keypoints | None:
     )
     if len(found) < 2:
         return None
-    return np.array([point.pt for point in found], dtype=np.float32), descriptors
+    return Keypoints(np.array([point.pt for point in found], dtype=np.float32), descriptors)
 
 
 def points_lining_up(one: Keypoints, other: Keypoints) -> int:
     """How many keypoints of one photo land on their look-alikes in the other under one warp."""
-    pairs = cv2.BFMatcher().knnMatch(one[1], other[1], k=2)
+    pairs = cv2.BFMatcher().knnMatch(one.descriptors, other.descriptors, k=2)
     # Lowe's ratio test, and each point of the other photo used once.
     matches = {
         best.trainIdx: best.queryIdx
@@ -65,7 +68,7 @@ def points_lining_up(one: Keypoints, other: Keypoints) -> int:
     if len(matches) < 4:  # the fewest that define a warp
         return 0
     _, inliers = cv2.findHomography(
-        one[0][list(matches.values())], other[0][list(matches)], cv2.RANSAC, 5.0
+        one.points[list(matches.values())], other.points[list(matches)], cv2.RANSAC, 5.0
     )
     return 0 if inliers is None else int(inliers.sum())
 
@@ -89,6 +92,15 @@ class PhotoMatcher:
         # Exact hashes were saved with the claim.
         await self.store.save_embeddings(
             [(photo.id, embeddings[hashes[photo.id]]) for photo in photos]
+        )
+
+        # Claims still waiting, or failed, have no embeddings yet. They are compared all the same.
+        # shortcut: a photo that can't be opened is tried again by every check.
+        await self.store.save_embeddings(
+            [
+                (other.id, await self.embedder.embed(other))
+                for other in await self.store.unembedded_photos(claim_id)
+            ]
         )
 
         # By original, so that two versions of one photo within the claim count once too.
@@ -119,7 +131,7 @@ class PhotoMatcher:
             if theirs is None:
                 continue
             points = await asyncio.to_thread(points_lining_up, mine, theirs)
-            fewer = min(len(mine[0]), len(theirs[0]))
+            fewer = min(len(mine.points), len(theirs.points))
             if points >= max(self.cutoffs.keypoints, self.cutoffs.share * fewer):
                 return candidate
         return None

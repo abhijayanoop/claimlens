@@ -42,7 +42,7 @@ class Settings:
             daily_budget_microusd=int(
                 Decimal(os.environ.get("CLAUDE_DAILY_BUDGET_USD") or "2") * 1_000_000
             ),
-            opus_recheck=_on("OPUS_RECHECK"),
+            opus_recheck=_env_switch("OPUS_RECHECK"),
             detector_url=os.environ.get("DETECTOR_URL", "http://127.0.0.1:8001"),
             cutoffs=Cutoffs(
                 damage=float(os.environ.get("DAMAGE_CONFIDENCE") or Cutoffs.damage),
@@ -53,12 +53,12 @@ class Settings:
                 similarity=float(os.environ.get("PHOTO_SIMILARITY") or MatchCutoffs.similarity),
                 keypoints=int(os.environ.get("PHOTO_KEYPOINTS") or MatchCutoffs.keypoints),
                 share=float(os.environ.get("PHOTO_KEYPOINT_SHARE") or MatchCutoffs.share),
-                keypoint_check=_on("PHOTO_KEYPOINT_CHECK"),
+                keypoint_check=_env_switch("PHOTO_KEYPOINT_CHECK"),
             ),
         )
 
 
-def _on(name: str) -> bool:
+def _env_switch(name: str) -> bool:
     value = os.environ.get(name) or "on"
     # Anything else would quietly leave it on, and the evaluation would compare nothing.
     if value not in ("on", "off"):

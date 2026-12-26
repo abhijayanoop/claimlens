@@ -166,10 +166,13 @@ async def test_photos_of_a_refused_claim_are_ignored(system: System) -> None:
     assert again["reused_photos"] == []
 
 
-async def test_a_claim_that_was_never_assessed_is_still_compared(system: System) -> None:
+@pytest.mark.parametrize("copy", [PHOTO, encoded(car(1), quality=60)], ids=["exact", "edited"])
+async def test_a_claim_that_was_never_assessed_is_still_compared(
+    system: System, copy: bytes
+) -> None:
     waiting = await submitted(system, PHOTO)
 
-    second = await submitted(system, PHOTO)
+    second = await submitted(system, copy)
     # Only the second claim's assessment runs.
     await system.temporal.get_workflow_handle(waiting).terminate()
     async with system.worker(matching(system)):
