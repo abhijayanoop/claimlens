@@ -38,7 +38,9 @@ Every bill line gets one finding: `supported`, `linked`, `unsupported` or `unexp
 - For each line, Sonnet says which part it names, what work it charges for, and whether the photos show that part damaged. It is not told what the detectors found.
 - A line that names a part gets a finding when the detectors agree with Sonnet: damaged with `supported`, undamaged with `unsupported`, not found with `unexplained`. Otherwise, or if Sonnet can't tell, the line is `disputed`.
 - Paint, labour and fittings are `linked` to a supported line that replaces or repairs the same part, using a fixed table in `findings.py`. Glass, lights, wheels and number plates take no paint.
-- A line that names no part, such as a general "labour charges", is `unexplained`.
+- A line that names no part, such as a general "labour charges", is `unexplained`. So is a charge that is neither the part nor work in the table.
+- Paint, labour or fittings with no line replacing or repairing the part are judged on the photos like any part line.
+- The detectors don't tell left from right, so damage on one side can support a line for the other. Repeated charges are not flagged.
 
 A disputed, unsupported or unexplained line sends the claim to review.
 

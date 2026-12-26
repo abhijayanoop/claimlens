@@ -13,9 +13,9 @@ from uuid import UUID
 
 from anthropic import APIStatusError, AsyncAnthropic, transform_schema
 from anthropic.types.beta import BetaMessage
-from PIL import Image, ImageOps
 from pydantic import BaseModel, ValidationError
 
+from claimlens.detector import open_upright
 from claimlens.models import (
     PARTS,
     Bill,
@@ -104,10 +104,8 @@ class _Photo:
 
 
 def _prepare(photo: Upload) -> _Photo | None:
-    try:
-        with Image.open(photo.path) as stored:
-            image = ImageOps.exif_transpose(stored).convert("RGB")
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+    image = open_upright(photo.path)
+    if image is None:
         return None  # the detectors found nothing in it either
     image.thumbnail((MAX_PHOTO_EDGE, MAX_PHOTO_EDGE))
     sent = io.BytesIO()

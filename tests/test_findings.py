@@ -93,17 +93,17 @@ PAINTED = {
 
 
 @pytest.mark.parametrize("part", PARTS)
-@pytest.mark.parametrize("work", ["paint", "labour", "fitting"])
+@pytest.mark.parametrize("work", ["paint", "labour", "fitting", "other"])
 def test_only_work_in_the_table_is_linked_to_its_part(part: PartName, work: Work) -> None:
     checks = [check(1, part), check(2, part, work, verdict="unexplained", area=None)]
 
     [_, second] = judge(bill("Part", "Work"), checks, {part: "damaged"})
 
-    if work != "paint" or part in PAINTED:
+    if work in ("labour", "fitting") or (work == "paint" and part in PAINTED):
         assert second == Finding(line_no=2, finding="linked", linked_line_no=1)
     else:
-        # Outside the table, so it is judged like any line that names a visible part.
-        assert second == Finding(line_no=2, finding="unexplained", disputed=True)
+        # Neither the part nor work that goes with it, so seeing damage there says nothing.
+        assert second == Finding(line_no=2, finding="unexplained")
 
 
 @pytest.mark.parametrize(

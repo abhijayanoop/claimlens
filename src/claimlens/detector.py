@@ -22,6 +22,18 @@ Found = tuple[str, float, float, float, float, float]
 Find = Callable[[Image.Image], tuple[list[Found], list[Found]]]
 
 
+def open_upright(source: Path | io.BytesIO) -> Image.Image | None:
+    """The photo as RGB, turned the right way up, or None if it cannot be opened.
+
+    Photo areas are placed on this, so everything that looks at a photo must open it this way.
+    """
+    try:
+        with Image.open(source) as stored:
+            return ImageOps.exif_transpose(stored).convert("RGB")
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None
+
+
 def _fractions(boxes: list[Found], width: int, height: int) -> list[dict[str, Any]]:
     """Each box as fractions of the photo, cut to what is inside it."""
     placed = []
@@ -46,10 +58,8 @@ def create_detector_app(find: Find, model_version: str) -> FastAPI:
     def detect(
         photo: Annotated[bytes, Body(media_type="application/octet-stream")],
     ) -> dict[str, Any]:
-        try:
-            with Image.open(io.BytesIO(photo)) as stored:
-                image = ImageOps.exif_transpose(stored).convert("RGB")
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        image = open_upright(io.BytesIO(photo))
+        if image is None:
             # Trying again would end the same way. A claim with no usable photo is refused.
             return {"model_version": model_version, "parts": [], "damage": []}
         with one_at_a_time:

@@ -68,7 +68,11 @@ def judge(bill: Bill, checks: list[LineCheck], statuses: dict[str, PartStatus]) 
     named = {
         check.line_no: (check, check.part)
         for check in checks
-        if check.part is not None and answers[check.line_no] == 1 and check.line_no in readable
+        if check.part is not None
+        # Only the part itself and the work in the table can be seen on it.
+        and (check.work == "part" or check.work in LINKS[check.part])
+        and answers[check.line_no] == 1
+        and check.line_no in readable
     }
     judged = {
         line_no: _judged(line_no, check, statuses.get(part, "not found"))

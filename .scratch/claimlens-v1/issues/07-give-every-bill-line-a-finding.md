@@ -24,5 +24,5 @@
 - A disputed line keeps Sonnet's verdict (`unexplained` if unclear) and has `disputed: true`. A verdict of supported or unsupported with no usable photo area counts as unclear.
 - A general labour or paint line that names no part is `unexplained`, so bills with one always go to review.
 - The part list has no left or right, so damage on one side supports a line for the other.
-- For ticket 08: replace the disputed lines' checks with Opus's answers and run `judge` again, so links follow. An unclear disputed line can leave its paint line `unexplained` until then, which must not count as "something else" that skips Opus.
+- For ticket 08: replace the disputed lines' checks with Opus's answers and run `judge` again, so links follow. `check_lines` returns only findings now, so it must also return the checks. An unclear disputed line can leave its paint line `unexplained` until then, which must not count as "something else" that skips Opus.
 - `bill_lines` has a new column: run `docker compose down -v` once.
