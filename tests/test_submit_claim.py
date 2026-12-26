@@ -64,6 +64,7 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
             "amount_paise": 850000,
             "finding": "supported",
             "disputed": False,
+            "before_opus": None,
             "evidence": {
                 "photo_area": {
                     "photo_id": photo["id"],
@@ -82,6 +83,7 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
             "amount_paise": 320050,
             "finding": "linked",
             "disputed": False,
+            "before_opus": None,
             "evidence": {"photo_area": None, "linked_line_no": 1},
             "correction": None,
         },

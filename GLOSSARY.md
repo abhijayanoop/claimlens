@@ -58,6 +58,10 @@ _Avoid_: Unknown, suspicious
 A bill line on which the system's own evidence conflicts or is unclear. It does not mean the claimant objects.
 _Avoid_: Disputed claim, contested
 
+**Re-check**:
+A second, independent look at the photos for a disputed line. It settles the line unless it cannot tell.
+_Avoid_: Appeal, second opinion
+
 **Reused Photo**:
 A photo whose same original already appears in a different claim, even if cropped, resized or recompressed.
 _Avoid_: Duplicate, similar photo

@@ -13,10 +13,12 @@ from claimlens.models import (
     Detector,
     LineCheck,
     LineChecker,
+    LineRechecker,
     Models,
     PartName,
     PhotoArea,
     PhotoChecker,
+    Recheck,
     ReusedPhoto,
     Upload,
     Verdict,
@@ -77,6 +79,19 @@ class FakeLineChecker:
         ]
 
 
+class FakeLineRechecker:
+    async def recheck(
+        self,
+        claim_id: UUID,
+        today: date,
+        bill: Bill,
+        disputed: list[LineCheck],
+        photos: list[Upload],
+    ) -> list[Recheck]:
+        """Settles nothing."""
+        return []
+
+
 class FakePhotoChecker:
     async def find_reused(self, claim_id: UUID, photos: list[Upload]) -> list[ReusedPhoto]:
         return []
@@ -87,10 +102,12 @@ def fake_models(
     detector: Detector | None = None,
     line_checker: LineChecker | None = None,
     photo_checker: PhotoChecker | None = None,
+    line_rechecker: LineRechecker | None = None,
 ) -> Models:
     return Models(
         bill_reader=bill_reader or FakeBillReader(),
         detector=detector or FakeDetector(),
         line_checker=line_checker or FakeLineChecker(),
+        line_rechecker=line_rechecker or FakeLineRechecker(),
         photo_checker=photo_checker or FakePhotoChecker(),
     )

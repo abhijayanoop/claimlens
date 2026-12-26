@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS bill_lines (
     photo_area jsonb,
     linked_line_no int,
     disputed boolean NOT NULL,
+    -- The finding before the Opus re-check, on a line Opus looked at or changed.
+    before_opus text
+        CHECK (before_opus IN ('supported', 'linked', 'unsupported', 'unexplained')),
     -- The reviewer's correction. The finding above stays as the system made it.
     corrected_finding text
         CHECK (corrected_finding IN ('supported', 'linked', 'unsupported', 'unexplained')),

@@ -105,6 +105,8 @@ class Finding(BaseModel):
     linked_line_no: int | None = None
     # The detector and Sonnet disagree, or Sonnet could not tell.
     disputed: bool = False
+    # What the finding was before the Opus re-check, on a line it looked at or changed.
+    before_opus: FindingValue | None = None
 
 
 class LineCheck(BaseModel):
@@ -113,6 +115,14 @@ class LineCheck(BaseModel):
     line_no: int
     part: PartName | None
     work: Work
+    verdict: Verdict
+    photo_area: PhotoArea | None = None
+
+
+class Recheck(BaseModel):
+    """What Opus makes of one disputed line."""
+
+    line_no: int
     verdict: Verdict
     photo_area: PhotoArea | None = None
 
@@ -157,6 +167,17 @@ class LineChecker(Protocol):
     ) -> list[LineCheck]: ...
 
 
+class LineRechecker(Protocol):
+    async def recheck(
+        self,
+        claim_id: UUID,
+        today: date,
+        bill: Bill,
+        disputed: list[LineCheck],
+        photos: list[Upload],
+    ) -> list[Recheck]: ...
+
+
 class PhotoChecker(Protocol):
     async def find_reused(self, claim_id: UUID, photos: list[Upload]) -> list[ReusedPhoto]: ...
 
@@ -166,4 +187,5 @@ class Models:
     bill_reader: BillReader
     detector: Detector
     line_checker: LineChecker
+    line_rechecker: LineRechecker
     photo_checker: PhotoChecker

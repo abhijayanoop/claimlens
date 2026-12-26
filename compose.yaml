@@ -14,6 +14,7 @@ x-app: &app
     API_HOST: 0.0.0.0 # inside the container only
     APPROVAL_LIMIT_PAISE: # passed through if set; the default is in approval.py
     CLAUDE_DAILY_BUDGET_USD: # passed through if set; the default is 2
+    OPUS_RECHECK: # passed through if set; "off" skips the Opus re-check of disputed lines
     DETECTOR_URL: http://detector:8001
     DAMAGE_CONFIDENCE: # these three are passed through if set; the defaults are in damage.py
     PART_CONFIDENCE:

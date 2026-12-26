@@ -16,13 +16,14 @@ from temporalio.exceptions import ActivityError, ApplicationError
 with workflow.unsafe.imports_passed_through():
     from claimlens.approval import refusal_reasons, review_recommendation
     from claimlens.damage import Cutoffs, confident, part_statuses
-    from claimlens.findings import judge
+    from claimlens.findings import judge, supporting
     from claimlens.models import (
         Bill,
         BudgetExhausted,
         ClaudeCannotAnswer,
         Detections,
         Finding,
+        LineCheck,
         Models,
         ReusedPhoto,
     )
@@ -52,12 +53,18 @@ class Steps:
     """The steps of an assessment. Each can safely run twice."""
 
     def __init__(
-        self, store: Store, models: Models, approval_limit_paise: int, cutoffs: Cutoffs
+        self,
+        store: Store,
+        models: Models,
+        approval_limit_paise: int,
+        cutoffs: Cutoffs,
+        opus_recheck: bool,
     ) -> None:
         self.store = store
         self.models = models
         self.approval_limit_paise = approval_limit_paise
         self.cutoffs = cutoffs
+        self.opus_recheck = opus_recheck
 
     @activity.defn
     async def start_assessing(self, claim_id: UUID) -> None:
@@ -96,12 +103,44 @@ class Steps:
     @activity.defn
     async def check_lines(
         self, claim_id: UUID, bill: Bill, detections: Detections
-    ) -> list[Finding]:
+    ) -> list[LineCheck]:
         photos = await self.store.uploads(claim_id, "photo")
-        checks = await self.models.line_checker.check(
+        return await self.models.line_checker.check(
             claim_id, self._today(), bill, detections, photos
         )
-        return judge(bill, checks, part_statuses(detections, self.cutoffs.overlap))
+
+    @activity.defn
+    async def judge_lines(
+        self,
+        claim_id: UUID,
+        bill: Bill,
+        detections: Detections,
+        reused: list[ReusedPhoto],
+        checks: list[LineCheck],
+    ) -> list[Finding]:
+        """The findings, after Opus has looked at the disputed lines if that could matter."""
+        statuses = part_statuses(detections, self.cutoffs.overlap)
+        before = judge(bill, checks, statuses)
+        disputed = {finding.line_no for finding in before if finding.disputed}
+        if not (self.opus_recheck and disputed):
+            return before
+        # Opus is asked only if it could get the claim approved, by supporting every disputed line.
+        best = judge(bill, checks, statuses, supporting(disputed))
+        if review_recommendation(bill, best, reused, self.approval_limit_paise) is not None:
+            return before
+        rechecks = await self.models.line_rechecker.recheck(
+            claim_id,
+            self._today(),
+            bill,
+            # A disputed line has exactly one check.
+            [check for check in checks if check.line_no in disputed],
+            await self.store.uploads(claim_id, "photo"),
+        )
+        after = judge(bill, checks, statuses, rechecks)
+        for old, new in zip(before, after, strict=True):
+            if old.disputed or old != new:
+                new.before_opus = old.finding
+        return after
 
     @activity.defn
     async def finish_assessment(
@@ -136,9 +175,14 @@ class AssessClaim:
         if reasons := refusal_reasons(bill, detections):
             await workflow.execute_activity_method(Steps.refuse, args=[claim_id, reasons], **STEP)
             return
-        findings = await _waiting_for_budget(
+        checks = await _waiting_for_budget(
             lambda: workflow.execute_activity_method(
                 Steps.check_lines, args=[claim_id, bill, detections], **STEP
+            )
+        )
+        findings = await _waiting_for_budget(
+            lambda: workflow.execute_activity_method(
+                Steps.judge_lines, args=[claim_id, bill, detections, reused, checks], **STEP
             )
         )
         await workflow.execute_activity_method(

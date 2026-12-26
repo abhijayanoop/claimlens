@@ -48,8 +48,16 @@ class System:
         app = create_app(self.store, temporal, self.task_queue)
         return httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test")
 
-    def worker(self, models: Models | None = None) -> AbstractAsyncContextManager[Any]:
-        return create_worker(self.temporal, self.store, models or fake_models(), self.task_queue)
+    def worker(
+        self, models: Models | None = None, opus_recheck: bool = True
+    ) -> AbstractAsyncContextManager[Any]:
+        return create_worker(
+            self.temporal,
+            self.store,
+            models or fake_models(),
+            self.task_queue,
+            opus_recheck=opus_recheck,
+        )
 
     async def submit(
         self,

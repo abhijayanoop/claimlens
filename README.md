@@ -1,7 +1,7 @@
 # ClaimLens
 
 Assesses vehicle damage claims by checking a repair bill against photos of the damage.
-Claude Sonnet 5.6 reads the bill and checks each line against the photos, and two [trained](#train-the-detectors) detectors find car parts and damage in them. The reused-photo check is a fake for now, so a reused photo is not caught.
+Claude Sonnet 5.6 reads the bill and checks each line against the photos, Claude Opus 5.6 takes a second look at disputed lines, and two [trained](#train-the-detectors) detectors find car parts and damage in them. The reused-photo check is a fake for now, so a reused photo is not caught.
 
 ## Run it
 
@@ -29,7 +29,7 @@ A field Sonnet can't read is `null` and sends the claim to review. So does a bil
 
 Claude calls are limited to $2 a day (`CLAUDE_DAILY_BUDGET_USD`). Each call sets aside the most it could cost before it is sent, then records the real cost, shown per model in the claim's `claude_costs`. A call that got no answer may still be billed, so it stays at that worst case. When the budget is reached, claims wait in `assessing`, looking again every 10 minutes; it resets at midnight UTC.
 
-If Sonnet 5.6 declines a call, Claude Sonnet 5 answers it (Anthropic's server-side fallback, same price).
+If Sonnet 5.6 declines a call, Claude Sonnet 5 answers it, and Claude Opus 5.5 answers for Opus 5.6 (Anthropic's server-side fallback, same price).
 
 ## Findings
 
@@ -42,7 +42,9 @@ Every bill line gets one finding: `supported`, `linked`, `unsupported` or `unexp
 - Paint, labour or fittings with no line replacing or repairing the part are judged on the photos like any part line.
 - The detectors don't tell left from right, so damage on one side can support a line for the other. Repeated charges are not flagged.
 
-A disputed, unsupported or unexplained line sends the claim to review.
+Claude Opus 5.6 looks once more at the disputed lines, in one call, but only if the claim could be approved were they all supported. It is told the lines and their parts, not what Sonnet or the detectors said. Its verdict replaces the finding and settles the line, unless it says `unclear` or cites no photo area. Paint, labour and fittings are then linked again. A line Opus looked at or changed keeps the earlier finding in `before_opus`. Set `OPUS_RECHECK=off` to skip the re-check.
+
+A line still disputed, unsupported or unexplained sends the claim to review.
 
 ## Parts and damage
 

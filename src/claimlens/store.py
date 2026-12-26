@@ -164,8 +164,8 @@ class Store:
             async with conn.cursor() as cursor:
                 await cursor.executemany(
                     "INSERT INTO bill_lines (claim_id, line_no, description, amount_paise,"
-                    " finding, photo_area, linked_line_no, disputed)"
-                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    " finding, photo_area, linked_line_no, disputed, before_opus)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     [
                         (
                             claim_id,
@@ -178,6 +178,7 @@ class Store:
                             else None,
                             by_line[line.line_no].linked_line_no,
                             by_line[line.line_no].disputed,
+                            by_line[line.line_no].before_opus,
                         )
                         for line in bill.lines
                     ],

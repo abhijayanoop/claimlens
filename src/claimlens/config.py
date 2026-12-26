@@ -22,11 +22,16 @@ class Settings:
     api_host: str
     approval_limit_paise: int
     daily_budget_microusd: int
+    opus_recheck: bool
     detector_url: str
     cutoffs: Cutoffs
 
     @classmethod
     def from_env(cls) -> "Settings":
+        opus_recheck = os.environ.get("OPUS_RECHECK") or "on"
+        # Anything else would quietly leave it on, and the evaluation would compare nothing.
+        if opus_recheck not in ("on", "off"):
+            raise ValueError("OPUS_RECHECK must be on or off.")
         return cls(
             database_url=os.environ["DATABASE_URL"],
             temporal_address=os.environ["TEMPORAL_ADDRESS"],
@@ -39,6 +44,7 @@ class Settings:
             daily_budget_microusd=int(
                 Decimal(os.environ.get("CLAUDE_DAILY_BUDGET_USD") or "2") * 1_000_000
             ),
+            opus_recheck=opus_recheck == "on",
             detector_url=os.environ.get("DETECTOR_URL", "http://127.0.0.1:8001"),
             cutoffs=Cutoffs(
                 damage=float(os.environ.get("DAMAGE_CONFIDENCE") or Cutoffs.damage),

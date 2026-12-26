@@ -1,13 +1,25 @@
-"""The finding on each bill line, from what the detector and Sonnet each saw.
+"""The finding on each bill line, from what the detector, Sonnet and any Opus re-check saw.
 
 Models say what a line is for and what the photos show. This code alone decides what agrees and
 what is linked.
 """
 
 from collections import Counter
+from collections.abc import Sequence
+from uuid import UUID
 
 from claimlens.damage import PartStatus
-from claimlens.models import Bill, Finding, FindingValue, LineCheck, PartName, Verdict, Work
+from claimlens.models import (
+    Bill,
+    Finding,
+    FindingValue,
+    LineCheck,
+    PartName,
+    PhotoArea,
+    Recheck,
+    Verdict,
+    Work,
+)
 
 # What Sonnet has to say to agree with the detector.
 _AGREES: dict[PartStatus, Verdict] = {
@@ -45,23 +57,39 @@ LINKS: dict[PartName, frozenset[Work]] = {
 }
 
 
+def _cited(verdict: Verdict, area: PhotoArea | None) -> Verdict:
+    """A claim about what a photo shows counts only if it says where."""
+    return "unclear" if verdict in ("supported", "unsupported") and area is None else verdict
+
+
+def _finding(line_no: int, verdict: Verdict, area: PhotoArea | None, disputed: bool) -> Finding:
+    finding: FindingValue = "unexplained" if verdict == "unclear" else verdict
+    return Finding(line_no=line_no, finding=finding, photo_area=area, disputed=disputed)
+
+
 def _judged(line_no: int, check: LineCheck, status: PartStatus) -> Finding:
     """The finding on a line that names a visible part."""
-    verdict = check.verdict
-    # A claim about what a photo shows counts only if it says where.
-    if verdict in ("supported", "unsupported") and check.photo_area is None:
-        verdict = "unclear"
-    finding: FindingValue = "unexplained" if verdict == "unclear" else verdict
-    return Finding(
-        line_no=line_no,
-        finding=finding,
-        photo_area=check.photo_area,
-        disputed=verdict != _AGREES[status],
-    )
+    verdict = _cited(check.verdict, check.photo_area)
+    return _finding(line_no, verdict, check.photo_area, verdict != _AGREES[status])
 
 
-def judge(bill: Bill, checks: list[LineCheck], statuses: dict[str, PartStatus]) -> list[Finding]:
-    """One finding for every line of the bill."""
+def supporting(line_nos: set[int]) -> list[Recheck]:
+    """The answers that would support these lines, to see what that would lead to."""
+    # The area only has to exist: these answers are never stored.
+    area = PhotoArea(photo_id=UUID(int=0), x=0, y=0, width=1, height=1)
+    return [Recheck(line_no=n, verdict="supported", photo_area=area) for n in line_nos]
+
+
+def judge(
+    bill: Bill,
+    checks: list[LineCheck],
+    statuses: dict[str, PartStatus],
+    rechecks: Sequence[Recheck] = (),
+) -> list[Finding]:
+    """One finding for every line of the bill.
+
+    Opus's answer on a disputed line replaces the finding, and settles it unless Opus cannot tell.
+    """
     answers = Counter(check.line_no for check in checks)
     readable = {line.line_no for line in bill.lines if line.description is not None}
     # A line answered twice is left out, like one not answered: neither answer can be trusted.
@@ -78,6 +106,13 @@ def judge(bill: Bill, checks: list[LineCheck], statuses: dict[str, PartStatus]) 
         line_no: _judged(line_no, check, statuses.get(part, "not found"))
         for line_no, (check, part) in named.items()
     }
+
+    rechecked = Counter(recheck.line_no for recheck in rechecks)
+    for recheck in rechecks:
+        line_no = recheck.line_no
+        if rechecked[line_no] == 1 and line_no in judged and judged[line_no].disputed:
+            verdict = _cited(recheck.verdict, recheck.photo_area)
+            judged[line_no] = _finding(line_no, verdict, recheck.photo_area, verdict == "unclear")
 
     # The line each part's work can be linked to. Agreed lines come last, so they win.
     anchors = {

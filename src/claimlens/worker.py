@@ -8,7 +8,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from claimlens.approval import DEFAULT_APPROVAL_LIMIT_PAISE
-from claimlens.claude import SonnetBillReader, SonnetLineChecker
+from claimlens.claude import OpusLineRechecker, SonnetBillReader, SonnetLineChecker
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
 from claimlens.damage import DEFAULT_CUTOFFS, Cutoffs
 from claimlens.detector_client import DetectorService
@@ -25,8 +25,9 @@ def create_worker(
     task_queue: str = TASK_QUEUE,
     approval_limit_paise: int = DEFAULT_APPROVAL_LIMIT_PAISE,
     cutoffs: Cutoffs = DEFAULT_CUTOFFS,
+    opus_recheck: bool = True,
 ) -> Worker:
-    steps = Steps(store, models, approval_limit_paise, cutoffs)
+    steps = Steps(store, models, approval_limit_paise, cutoffs, opus_recheck)
     return Worker(
         temporal,
         task_queue=task_queue,
@@ -39,6 +40,7 @@ def create_worker(
             steps.refuse,
             steps.mark_failed,
             steps.check_lines,
+            steps.judge_lines,
             steps.finish_assessment,
         ],
     )
@@ -55,12 +57,14 @@ async def main() -> None:
         client = AsyncAnthropic(max_retries=0, timeout=90)
         reader = SonnetBillReader(client, store, settings.daily_budget_microusd)
         checker = SonnetLineChecker(client, store, settings.daily_budget_microusd)
+        rechecker = OpusLineRechecker(client, store, settings.daily_budget_microusd)
         worker = create_worker(
             temporal,
             store,
-            fake_models(reader, DetectorService(http), checker),
+            fake_models(reader, DetectorService(http), checker, line_rechecker=rechecker),
             approval_limit_paise=settings.approval_limit_paise,
             cutoffs=settings.cutoffs,
+            opus_recheck=settings.opus_recheck,
         )
         await worker.run()
 
