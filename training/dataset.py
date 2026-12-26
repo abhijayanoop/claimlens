@@ -131,3 +131,28 @@ def score(
             for name, i in ids.items()
         },
     }
+
+
+def lies_on(damage: Box, part: Box) -> bool:
+    """Whether at least half of the damage box is inside the part box."""
+    width = min(damage.x + damage.width, part.x + part.width) - max(damage.x, part.x)
+    height = min(damage.y + damage.height, part.y + part.height) - max(damage.y, part.y)
+    return max(width, 0) * max(height, 0) >= 0.5 * damage.width * damage.height
+
+
+def damaged_parts(
+    parts: list[list[Box]],
+    truth: list[list[Box]],
+    found: list[list[tuple[Box, float]]],
+    cutoff: float,
+) -> dict[str, int]:
+    """Over every part of every photo: is it damaged by the labels, and by the detector?"""
+    counted = {"caught": 0, "missed": 0, "false_alarms": 0}
+    for photo_parts, labelled, detections in zip(parts, truth, found, strict=True):
+        kept = [box for box, confidence in detections if confidence >= cutoff]
+        for part in photo_parts:
+            real = any(lies_on(box, part) for box in labelled)
+            said = any(lies_on(box, part) for box in kept)
+            if real or said:
+                counted["caught" if real and said else "missed" if real else "false_alarms"] += 1
+    return counted

@@ -126,9 +126,10 @@ def collate(batch: list[tuple[Any, dict[str, Any]]]) -> tuple[Any, list[dict[str
 
 
 @torch.no_grad()
-def evaluate(
+def predict(
     model: Any, processor: Any, photos: list[tuple[Path, list[Box]]], names: list[str]
-) -> dict[str, Any]:
+) -> list[list[tuple[Box, float]]]:
+    """Every box the model offers on each photo, with its confidence."""
     model.eval()
     found: list[list[tuple[Box, float]]] = []
     for start in range(0, len(photos), BATCH):
@@ -149,7 +150,13 @@ def evaluate(
                     )
                 ]
             )
-    return score([boxes for _, boxes in photos], found, names)
+    return found
+
+
+def evaluate(
+    model: Any, processor: Any, photos: list[tuple[Path, list[Box]]], names: list[str]
+) -> dict[str, Any]:
+    return score([boxes for _, boxes in photos], predict(model, processor, photos, names), names)
 
 
 def moving_average(average: Any, current: Any, updates: Any) -> Any:

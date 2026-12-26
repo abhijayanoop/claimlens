@@ -1,6 +1,14 @@
 import numpy as np
 import pytest
-from dataset import Box, group_near_duplicates, label_set, score, split_groups, to_boxes
+from dataset import (
+    Box,
+    damaged_parts,
+    group_near_duplicates,
+    label_set,
+    score,
+    split_groups,
+    to_boxes,
+)
 
 
 def polygon(name: str, *points: tuple[float, float]) -> dict[str, object]:
@@ -69,3 +77,23 @@ def test_map_is_reported_at_50_and_50_to_95_overall_and_per_class() -> None:
     assert scores["map50"] == 1.0
     assert scores["map50_95"] == pytest.approx(0.65)
     assert score(truth, [[]], ["Dent", "Scratch"])["map50_95"] == 0.0
+
+
+def test_damaged_parts_are_counted_by_which_part_each_damage_box_mostly_lies_on() -> None:
+    door, hood = Box("Front-door", 0, 0, 100, 100), Box("Hood", 200, 0, 100, 100)
+    wheel = Box("Front-wheel", 400, 0, 100, 100)
+    truth = [[Box("Dent", 10, 10, 20, 20), Box("Scratch", 210, 10, 20, 20)]]
+    # The door is caught. The hood is missed: its only box is under the cut-off. The wheel is a
+    # false alarm. The last box lies mostly outside the door, so it marks nothing.
+    found = [
+        [
+            (Box("Damage", 15, 15, 20, 20), 0.9),
+            (Box("Damage", 210, 10, 20, 20), 0.2),
+            (Box("Damage", 410, 10, 20, 20), 0.8),
+            (Box("Damage", 90, 90, 100, 100), 0.7),
+        ]
+    ]
+
+    counted = damaged_parts([[door, hood, wheel]], truth, found, cutoff=0.5)
+
+    assert counted == {"caught": 1, "missed": 1, "false_alarms": 1}

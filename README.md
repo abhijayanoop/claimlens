@@ -76,6 +76,12 @@ Measured on test photos used for neither training nor choosing the checkpoint.
 
 The damage detector is weak. It finds large damage such as missing and broken parts far better than surface marks, and misses nearly all flaking, corrosion and cracks. A part it reports as undamaged may well be damaged.
 
+The app asks an easier question: is this part damaged? On the 113 damage test photos, with parts from the parts detector, a damage confidence of 0.35 catches 81% of damaged parts, and 67% of the parts it calls damaged are damaged by the labels. Parts the parts detector misses are not counted.
+
+```
+uv run --group train python training/damaged_parts.py weights/damage --split test --cutoff 0.35
+```
+
 <details>
 <summary>Per class</summary>
 
