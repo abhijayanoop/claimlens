@@ -4,6 +4,7 @@ import asyncio
 from typing import Any
 
 import httpx
+from opentelemetry import propagate
 
 from claimlens.models import Box, Detections, PhotoArea, Upload
 
@@ -13,10 +14,12 @@ class DetectorService:
         self.client = client
 
     async def _post(self, path: str, photo: Upload) -> Any:
+        headers = {"Content-Type": "application/octet-stream"}
+        propagate.inject(headers)
         response = await self.client.post(
             path,
             content=await asyncio.to_thread(photo.path.read_bytes),
-            headers={"Content-Type": "application/octet-stream"},
+            headers=headers,
         )
         response.raise_for_status()
         return response.json()

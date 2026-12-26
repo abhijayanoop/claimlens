@@ -15,7 +15,7 @@ docker compose up --build --wait
 
 In Docker the detectors run on the CPU. The first build downloads torch, so it takes a while.
 
-The app is at http://127.0.0.1:8000, the API docs at http://127.0.0.1:8000/docs and the Temporal UI at http://127.0.0.1:8233. Both listen on localhost only.
+The app is at http://127.0.0.1:8000, the API docs at http://127.0.0.1:8000/docs, the Temporal UI at http://127.0.0.1:8233 and the [traces](#traces) at http://127.0.0.1:16686. All listen on localhost only.
 
 ```sh
 curl -H "Idempotency-Key: my-first-claim" -F photos=@photo.jpg -F bill=@bill.pdf http://127.0.0.1:8000/claims
@@ -103,6 +103,18 @@ curl --json '{"value": "rejected", "reason": "Line 2 was never damaged."}' http:
 ```
 
 Tables are created only once, so after pulling a change to `schema.sql` run `docker compose down -v` first. This deletes all local claims.
+
+## Traces
+
+Each claim has one OpenTelemetry trace, from its submission through the worker, the detector service and the Claude calls to the reviewer's decision. In Jaeger at http://127.0.0.1:16686, search by the tag `claim.id=<id>`.
+
+- `RunActivity:<step>` is one attempt at a step, with its `attempt` number. A retry is another span, and a failed one is marked as an error. An attempt cut off by a killed worker is never sent, so only the next one shows, numbered 2 or higher.
+- A step that calls Claude records the model, input and output tokens and `claimlens.cost_usd`. A call that got no answer shows the most it could have cost.
+- `waiting for reviewer` covers the time from review to decision. Take it out of the total to get processing time.
+
+Traces hold no photos, bill text or decision reasons. Error messages and stack traces can quote them, so only the error's type is kept. Status polling is not traced. Jaeger keeps traces in memory, so restarting it loses them.
+
+Without Docker, set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces to a collector; unset, none are sent.
 
 ## Train the detectors
 

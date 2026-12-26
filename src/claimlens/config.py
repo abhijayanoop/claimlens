@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from temporalio.client import Client
+from temporalio.contrib.opentelemetry import TracingInterceptor
 from temporalio.contrib.pydantic import pydantic_data_converter
 
 from claimlens.approval import DEFAULT_APPROVAL_LIMIT_PAISE
@@ -67,4 +68,8 @@ def _env_switch(name: str) -> bool:
 
 
 async def connect_temporal(settings: Settings) -> Client:
-    return await Client.connect(settings.temporal_address, data_converter=pydantic_data_converter)
+    return await Client.connect(
+        settings.temporal_address,
+        data_converter=pydantic_data_converter,
+        interceptors=[TracingInterceptor()],  # the worker takes it from the client
+    )

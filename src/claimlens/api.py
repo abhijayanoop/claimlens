@@ -1,7 +1,9 @@
 """The HTTP API."""
 
 import asyncio
-from datetime import timedelta
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -19,6 +21,7 @@ from temporalio.service import RPCError
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
 from claimlens.models import DecisionValue, FindingValue
 from claimlens.store import NewUpload, Store, UploadKind, WrongStateError, open_store
+from claimlens.tracing import context_of, current_trace_parent, setup_tracing, tracer
 from claimlens.workflow import AssessClaim
 
 MAX_PHOTOS = 10
@@ -62,10 +65,15 @@ def _recommendation(claim: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _nanoseconds(moment: datetime) -> int:
+    return int(moment.timestamp() * 1_000_000) * 1000
+
+
 def create_app(
     store: Store, temporal: Client, task_queue: str = TASK_QUEUE, web_dir: Path | None = None
 ) -> FastAPI:
-    app = FastAPI(title="ClaimLens")
+    # No span for each request: status polling would bury the claims' traces, which are made here.
+    app = FastAPI(title="ClaimLens", telemetry={"tracing": False})
 
     @app.exception_handler(WrongStateError)
     async def wrong_state(request: Request, error: WrongStateError) -> JSONResponse:
@@ -73,6 +81,15 @@ def create_app(
             return JSONResponse({"detail": "No claim has this ID."}, 404)
         state, needed = (s.replace("_", " ") for s in (error.state, error.needed))
         return JSONResponse({"detail": f"This claim is {state}, not {needed}."}, 409)
+
+    @asynccontextmanager
+    async def claim_span(name: str, claim_id: UUID) -> AsyncIterator[str | None]:
+        """A span in the claim's own trace, for a request made after its submission."""
+        trace_parent = await store.trace_parent(claim_id)
+        with tracer.start_as_current_span(
+            name, context=context_of(trace_parent), attributes={"claim.id": str(claim_id)}
+        ):
+            yield trace_parent
 
     @app.post("/claims", status_code=202, max_body_size=MAX_BODY_BYTES)
     async def submit_claim(
@@ -97,14 +114,22 @@ def create_app(
             raise HTTPException(413, f"A bill photo must be at most {MAX_BILL_IMAGE_MB} MB.")
         uploads.append(bill_upload)
 
-        claim_id, state = await store.save_claim(idempotency_key, uploads)
-        if state == "submitted":
-            await _start_assessment(
-                claim_id,
-                WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                "The claim is saved but its assessment could not start."
-                " Submit it again with the same Idempotency-Key.",
+        with tracer.start_as_current_span("submit claim") as span:
+            claim_id, state, trace_parent = await store.save_claim(
+                idempotency_key, uploads, current_trace_parent()
             )
+            span.set_attribute("claim.id", str(claim_id))
+            if state == "submitted":
+                # A repeated submission starts the assessment in the first one's trace.
+                with tracer.start_as_current_span(
+                    "start assessment", context=context_of(trace_parent)
+                ):
+                    await _start_assessment(
+                        claim_id,
+                        WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                        "The claim is saved but its assessment could not start."
+                        " Submit it again with the same Idempotency-Key.",
+                    )
         return {"id": claim_id, "state": state}
 
     async def _start_assessment(
@@ -186,7 +211,7 @@ def create_app(
 
     @app.post("/claims/{claim_id}/retry", status_code=202)
     async def retry_claim(claim_id: UUID) -> dict[str, Any]:
-        async with store.retrying(claim_id):
+        async with claim_span("retry claim", claim_id), store.retrying(claim_id):
             # The run that failed the claim may not have closed yet, so it is ended first.
             await _start_assessment(
                 claim_id,
@@ -226,14 +251,24 @@ def create_app(
                 raise HTTPException(422, "A linked finding must name another, supported line.")
         elif correction.linked_line_no is not None:
             raise HTTPException(422, "Only a linked finding can name another line.")
-        await store.correct_finding(
-            claim_id, line_no, correction.finding, correction.linked_line_no
-        )
+        async with claim_span("correct finding", claim_id):
+            await store.correct_finding(
+                claim_id, line_no, correction.finding, correction.linked_line_no
+            )
         return await get_claim(claim_id)
 
     @app.post("/claims/{claim_id}/decision")
     async def decide_claim(claim_id: UUID, decision: DecisionRequest) -> dict[str, Any]:
-        await store.decide(claim_id, decision.value, decision.reason)
+        async with claim_span("decide claim", claim_id) as trace_parent:
+            began, ended = await store.decide(claim_id, decision.value, decision.reason)
+        if began is not None:
+            # Recorded after the fact, so reviewer time can be taken out of the claim's total.
+            tracer.start_span(
+                "waiting for reviewer",
+                context=context_of(trace_parent),
+                start_time=_nanoseconds(began),
+                attributes={"claim.id": str(claim_id)},
+            ).end(_nanoseconds(ended))
         return await get_claim(claim_id)
 
     # Last, so that the routes above come first. Without a build there is just the API.
@@ -245,6 +280,7 @@ def create_app(
 
 async def main() -> None:
     settings = Settings.from_env()
+    setup_tracing("api")
     temporal = await connect_temporal(settings)
     async with open_store(settings.database_url, settings.upload_dir) as store:
         await store.create_schema()

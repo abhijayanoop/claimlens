@@ -11,6 +11,7 @@ x-app: &app
     DATABASE_URL: postgresql://claimlens:claimlens@db/claimlens
     TEMPORAL_ADDRESS: temporal:7233
     UPLOAD_DIR: /uploads
+    OTEL_EXPORTER_OTLP_ENDPOINT: &traces http://jaeger:4318
     API_HOST: 0.0.0.0 # inside the container only
     APPROVAL_LIMIT_PAISE: # passed through if set; the default is in approval.py
     CLAUDE_DAILY_BUDGET_USD: # passed through if set; the default is 2
@@ -54,6 +55,13 @@ services:
       interval: 2s
       retries: 30
 
+  # Receives the traces and shows them.
+  # shortcut: traces are held in memory and lost on restart; give it storage if they must last.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - 127.0.0.1:16686:16686
+
   # Not published: only the worker asks it anything. Runs on the CPU.
   detector:
     build: { context: ., target: detector }
@@ -64,6 +72,7 @@ services:
     environment:
       API_HOST: 0.0.0.0 # inside the container only
       WEIGHTS_DIR: /weights
+      OTEL_EXPORTER_OTLP_ENDPOINT: *traces
       HF_HUB_OFFLINE: 1 # everything it loads is in the weights folder
     volumes:
       - ./weights:/weights:ro
@@ -80,6 +89,7 @@ services:
     depends_on:
       db: { condition: service_healthy }
       temporal: { condition: service_healthy }
+      jaeger: { condition: service_started }
     healthcheck:
       test: python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json')"
       interval: 3s

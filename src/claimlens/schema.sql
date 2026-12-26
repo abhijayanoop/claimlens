@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS claims (
     decided_by text CHECK (decided_by IN ('system', 'reviewer')),
     decision_reason text,
     decided_at timestamptz,
+    -- The claim's trace, as a W3C traceparent, for later requests to join.
+    trace_parent text,
+    -- When the wait for a reviewer began.
+    in_review_at timestamptz,
     CHECK (state <> 'in_review' OR (recommendation IS NOT NULL AND review_reasons IS NOT NULL)),
     -- Only a reviewer may reject (ADR-0001).
     CHECK (NOT (decision = 'rejected' AND decided_by = 'system')),
@@ -29,6 +33,10 @@ CREATE TABLE IF NOT EXISTS claims (
     CHECK ((state = 'refused') = (refusal_reasons IS NOT NULL)),
     CHECK (num_nulls(decision, decided_by, decision_reason, decided_at) IN (0, 4))
 );
+
+-- For databases made before tracing.
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS trace_parent text;
+ALTER TABLE claims ADD COLUMN IF NOT EXISTS in_review_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS uploads (
     id uuid PRIMARY KEY,

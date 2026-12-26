@@ -16,6 +16,8 @@ import uvicorn
 from fastapi import Body, FastAPI
 from PIL import Image, ImageOps
 
+from claimlens.tracing import setup_tracing
+
 # One box in pixels: name, confidence, left, top, right, bottom.
 Found = tuple[str, float, float, float, float, float]
 # The parts and the damage in one upright RGB photo.
@@ -49,7 +51,14 @@ def _fractions(boxes: list[Found], width: int, height: int) -> list[dict[str, An
 
 
 def create_detector_app(find: Find, model_version: str, embed: Embed) -> FastAPI:
-    app = FastAPI(title="ClaimLens detector")
+    # FastAPI traces each request, in the trace the worker sends. Health checks are no claim's.
+    app = FastAPI(
+        title="ClaimLens detector",
+        telemetry={
+            "exclude": lambda scope: scope["path"] == "/health",
+            "operation_spans": False,
+        },
+    )
     one_at_a_time = threading.Lock()  # one photo on the GPU at once, whatever the claims
 
     @app.get("/health")
@@ -142,6 +151,7 @@ def load_models(weights: Path) -> tuple[Find, str, Embed]:
 
 
 def main() -> None:
+    setup_tracing("detector")
     find, version, embed = load_models(Path(os.environ.get("WEIGHTS_DIR", "weights")))
     host = os.environ.get("API_HOST", "127.0.0.1")
     uvicorn.run(create_detector_app(find, version, embed), host=host, port=8001)

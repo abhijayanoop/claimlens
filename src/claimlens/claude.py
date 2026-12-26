@@ -13,6 +13,7 @@ from uuid import UUID
 
 from anthropic import APIStatusError, AsyncAnthropic, transform_schema
 from anthropic.types.beta import BetaMessage
+from opentelemetry import trace
 from pydantic import BaseModel, ValidationError
 
 from claimlens.detector import open_upright
@@ -180,7 +181,10 @@ class _Claude:
     output_price: int
 
     def __init__(self, client: AsyncAnthropic, store: Store, daily_budget_microusd: int) -> None:
-        self.client = client
+        # The SDK traces its own calls. Given explicitly, so no environment variable adds content.
+        self.client = client.with_options(
+            open_telemetry={"traces": {"content_mode": "metadata_only"}, "propagation": False}
+        )
         self.store = store
         self.daily_budget_microusd = daily_budget_microusd
 
@@ -207,14 +211,14 @@ class _Claude:
     def _price(self, input_tokens: int, output_tokens: int) -> int:
         return input_tokens * self.input_price + output_tokens * self.output_price
 
-    def _costs(self, response: BetaMessage) -> list[tuple[str, int]]:
-        """What each model that ran for this response costs, in microdollars."""
+    def _used(self, response: BetaMessage) -> list[tuple[str, int, int]]:
+        """Each model that ran for this response, with its input and output tokens."""
         usage = response.usage
         return [
-            (used.model or response.model, self._price(used.input_tokens, used.output_tokens))
+            (used.model or response.model, used.input_tokens, used.output_tokens)
             for used in usage.iterations or []
             if used.type in ("message", "fallback_message")
-        ] or [(response.model, self._price(usage.input_tokens, usage.output_tokens))]
+        ] or [(response.model, usage.input_tokens, usage.output_tokens)]
 
     async def _call(self, claim_id: UUID, today: date, request: dict[str, Any]) -> BetaMessage:
         """Send one request, with its worst-case cost reserved against the day's budget first."""
@@ -228,6 +232,11 @@ class _Claude:
         )
         if call_id is None:
             raise BudgetExhausted("The daily Claude budget is reached.")
+        step = trace.get_current_span()
+        # The reserved cost stands until the call is settled.
+        step.set_attributes(
+            {"gen_ai.request.model": self.model, "claimlens.cost_usd": worst / 1_000_000}
+        )
         try:
             response: BetaMessage = await self.client.beta.messages.create(
                 **request,
@@ -239,8 +248,19 @@ class _Claude:
             # The API answered with an error, so nothing is billed. With no answer at all the
             # call may still be billed, and the reservation stays.
             await self.store.settle(call_id, [(self.model, 0)])
+            step.set_attribute("claimlens.cost_usd", 0.0)
             raise
-        await self.store.settle(call_id, self._costs(response))
+        used = self._used(response)
+        costs = [(model, self._price(read, written)) for model, read, written in used]
+        await self.store.settle(call_id, costs)
+        step.set_attributes(
+            {
+                "gen_ai.response.model": response.model,
+                "gen_ai.usage.input_tokens": sum(read for _, read, _ in used),
+                "gen_ai.usage.output_tokens": sum(written for _, _, written in used),
+                "claimlens.cost_usd": sum(cost for _, cost in costs) / 1_000_000,
+            }
+        )
         return response
 
 

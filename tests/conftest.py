@@ -13,7 +13,12 @@ from typing import Any
 
 import httpx
 import pytest
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from temporalio.client import Client
+from temporalio.contrib.opentelemetry import TracingInterceptor
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from testcontainers.community.postgres import PostgresContainer
@@ -22,11 +27,18 @@ from claimlens.api import create_app
 from claimlens.fakes import fake_models
 from claimlens.models import Models
 from claimlens.store import Store, open_store
+from claimlens.tracing import WithoutContent
 from claimlens.worker import create_worker
 
 JPEG = b"\xff\xd8\xff\xe0" + b"photo"
 PNG = b"\x89PNG\r\n\x1a\n" + b"photo"
 PDF = b"%PDF-1.7\n" + b"bill"
+
+# Spans as they would be exported. A process can set its tracer provider only once.
+SPANS = InMemorySpanExporter()
+_provider = TracerProvider()
+_provider.add_span_processor(SimpleSpanProcessor(WithoutContent(SPANS)))
+trace.set_tracer_provider(_provider)
 
 
 def pytest_asyncio_loop_factories(
@@ -94,7 +106,7 @@ def database_url() -> Iterator[str]:
 @pytest.fixture(scope="session")
 async def env() -> AsyncIterator[WorkflowEnvironment]:
     async with await WorkflowEnvironment.start_time_skipping(
-        data_converter=pydantic_data_converter
+        data_converter=pydantic_data_converter, interceptors=[TracingInterceptor()]
     ) as env:
         yield env
 

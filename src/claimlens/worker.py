@@ -15,6 +15,7 @@ from claimlens.detector_client import DetectorService
 from claimlens.models import Models
 from claimlens.photos import PhotoMatcher
 from claimlens.store import Store, open_store
+from claimlens.tracing import RecordAttempt, setup_tracing
 from claimlens.workflow import AssessClaim, Steps
 
 
@@ -32,6 +33,7 @@ def create_worker(
         temporal,
         task_queue=task_queue,
         workflows=[AssessClaim],
+        interceptors=[RecordAttempt()],
         activities=[
             steps.start_assessing,
             steps.read_bill,
@@ -48,6 +50,7 @@ def create_worker(
 
 async def main() -> None:
     settings = Settings.from_env()
+    setup_tracing("worker")
     temporal = await connect_temporal(settings)
     async with (
         open_store(settings.database_url, settings.upload_dir) as store,

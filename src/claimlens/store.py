@@ -5,7 +5,7 @@ import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
@@ -65,7 +65,9 @@ class Store:
         async with self.pool.connection() as conn:
             await conn.execute(files("claimlens").joinpath("schema.sql").read_bytes())
 
-    async def save_claim(self, idempotency_key: str, uploads: list[NewUpload]) -> tuple[UUID, str]:
+    async def save_claim(
+        self, idempotency_key: str, uploads: list[NewUpload], trace_parent: str | None
+    ) -> tuple[UUID, str, str | None]:
         """Save a new claim, or find the one already saved under this key."""
         saved = [(uuid4(), upload) for upload in uploads]
         # Files go first, so a saved claim always has its files. If saving then fails they are left
@@ -74,9 +76,9 @@ class Store:
             await asyncio.to_thread(self._path(upload_id).write_bytes, upload.data)
         async with self.pool.connection() as conn:
             result = await conn.execute(
-                "INSERT INTO claims (id, idempotency_key) VALUES (%s, %s)"
-                " ON CONFLICT (idempotency_key) DO NOTHING RETURNING id, state",
-                (uuid4(), idempotency_key),
+                "INSERT INTO claims (id, idempotency_key, trace_parent) VALUES (%s, %s, %s)"
+                " ON CONFLICT (idempotency_key) DO NOTHING RETURNING id, state, trace_parent",
+                (uuid4(), idempotency_key, trace_parent),
             )
             claim = await result.fetchone()
             if claim is not None:
@@ -96,15 +98,24 @@ class Store:
                             for position, (upload_id, upload) in enumerate(saved)
                         ],
                     )
-                return claim["id"], claim["state"]
+                return claim["id"], claim["state"], claim["trace_parent"]
             result = await conn.execute(
-                "SELECT id, state FROM claims WHERE idempotency_key = %s", (idempotency_key,)
+                "SELECT id, state, trace_parent FROM claims WHERE idempotency_key = %s",
+                (idempotency_key,),
             )
             claim = await result.fetchone()
             assert claim is not None
         for upload_id, _ in saved:
             self._path(upload_id).unlink()
-        return claim["id"], claim["state"]
+        return claim["id"], claim["state"], claim["trace_parent"]
+
+    async def trace_parent(self, claim_id: UUID) -> str | None:
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT trace_parent FROM claims WHERE id = %s", (claim_id,)
+            )
+            row = await result.fetchone()
+            return row["trace_parent"] if row else None
 
     async def uploads(self, claim_id: UUID, kind: UploadKind) -> list[Upload]:
         async with self.pool.connection() as conn:
@@ -215,7 +226,8 @@ class Store:
                 " recommendation = %(recommendation)s, review_reasons = %(review_reasons)s,"
                 " decision = %(decision)s, decided_by = %(decided_by)s,"
                 " decision_reason = %(reason)s,"
-                " decided_at = CASE WHEN %(state)s = 'decided' THEN now() END"
+                " decided_at = CASE WHEN %(state)s = 'decided' THEN now() END,"
+                " in_review_at = CASE WHEN %(state)s = 'in_review' THEN now() END"
                 " WHERE id = %(id)s AND state = 'assessing'",
                 {
                     "id": claim_id,
@@ -364,15 +376,21 @@ class Store:
                 (finding, linked_line_no, claim_id, line_no),
             )
 
-    async def decide(self, claim_id: UUID, decision: DecisionValue, reason: str) -> None:
-        """Record the reviewer's decision."""
+    async def decide(
+        self, claim_id: UUID, decision: DecisionValue, reason: str
+    ) -> tuple[datetime | None, datetime]:
+        """Record the reviewer's decision, and return when the wait for it began and ended."""
         async with self.pool.connection() as conn:
             await self._lock(conn, claim_id, "in_review")
-            await conn.execute(
+            result = await conn.execute(
                 "UPDATE claims SET state = 'decided', decision = %s, decided_by = 'reviewer',"
-                " decision_reason = %s, decided_at = now() WHERE id = %s",
+                " decision_reason = %s, decided_at = now() WHERE id = %s"
+                " RETURNING in_review_at, decided_at",
                 (decision, reason, claim_id),
             )
+            row = await result.fetchone()
+            assert row is not None
+            return row["in_review_at"], row["decided_at"]
 
     async def _lock(self, conn: AsyncConnection[DictRow], claim_id: UUID, needed: str) -> None:
         """Hold the claim until the transaction ends, so that people act on it one at a time."""
