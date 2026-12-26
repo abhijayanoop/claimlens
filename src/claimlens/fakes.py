@@ -7,7 +7,8 @@ from claimlens.models import (
     Bill,
     BillLine,
     BillReader,
-    Detection,
+    Box,
+    Detections,
     Detector,
     Finding,
     LineChecker,
@@ -33,19 +34,31 @@ class FakeBillReader:
 
 
 class FakeDetector:
-    async def detect(self, photos: list[Upload]) -> list[Detection]:
-        area = PhotoArea(photo_id=photos[0].id, x=0.2, y=0.5, width=0.4, height=0.25)
-        return [Detection(part="front bumper", damaged=True, area=area)]
+    async def detect(self, photos: list[Upload]) -> Detections:
+        photo_id = photos[0].id
+        part = PhotoArea(photo_id=photo_id, x=0.1, y=0.45, width=0.6, height=0.35)
+        damage = PhotoArea(photo_id=photo_id, x=0.2, y=0.5, width=0.4, height=0.25)
+        return Detections(
+            model_version="fake",
+            parts=[Box(name="Front-bumper", confidence=0.9, area=part)],
+            damage=[Box(name="Dent", confidence=0.8, area=damage)],
+        )
 
 
 class FakeLineChecker:
     async def check(
-        self, bill: Bill, detections: list[Detection], photos: list[Upload]
+        self, bill: Bill, detections: Detections, photos: list[Upload]
     ) -> list[Finding]:
-        """Supports the first line with the first detection and links the rest to it."""
+        """Supports the first line with the first damage found and links the rest to it.
+
+        With no damage found nothing explains a line, so the claim cannot be approved (ADR-0001).
+        """
+        if not detections.damage:
+            return [Finding(line_no=line.line_no, finding="unexplained") for line in bill.lines]
         first, *rest = bill.lines
+        area = detections.damage[0].area
         return [
-            Finding(line_no=first.line_no, finding="supported", photo_area=detections[0].area),
+            Finding(line_no=first.line_no, finding="supported", photo_area=area),
             *(
                 Finding(line_no=line.line_no, finding="linked", linked_line_no=first.line_no)
                 for line in rest

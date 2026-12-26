@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from claimlens.fakes import FakeBillReader, FakeLineChecker, FakePhotoChecker, fake_models
-from claimlens.models import Bill, Detection, Finding, Models, ReusedPhoto, Upload
+from claimlens.models import Bill, Detections, Finding, Models, ReusedPhoto, Upload
 
 from .conftest import System
 
@@ -16,7 +16,7 @@ class UndamagedLineChecker(FakeLineChecker):
     """Finds the first line unsupported, which also breaks the second line's link to it."""
 
     async def check(
-        self, bill: Bill, detections: list[Detection], photos: list[Upload]
+        self, bill: Bill, detections: Detections, photos: list[Upload]
     ) -> list[Finding]:
         first, *rest = await super().check(bill, detections, photos)
         return [first.model_copy(update={"finding": "unsupported"}), *rest]

@@ -46,10 +46,20 @@ class PhotoArea(BaseModel):
     height: float
 
 
-class Detection(BaseModel):
-    part: str
-    damaged: bool
+class Box(BaseModel):
+    """A part or a kind of damage that a detector found."""
+
+    name: str
+    confidence: float
     area: PhotoArea
+
+
+class Detections(BaseModel):
+    """Everything the detectors found in one claim's photos."""
+
+    model_version: str
+    parts: list[Box]
+    damage: list[Box]
 
 
 FindingValue = Literal["supported", "linked", "unsupported", "unexplained"]
@@ -89,12 +99,12 @@ class BillReader(Protocol):
 
 
 class Detector(Protocol):
-    async def detect(self, photos: list[Upload]) -> list[Detection]: ...
+    async def detect(self, photos: list[Upload]) -> Detections: ...
 
 
 class LineChecker(Protocol):
     async def check(
-        self, bill: Bill, detections: list[Detection], photos: list[Upload]
+        self, bill: Bill, detections: Detections, photos: list[Upload]
     ) -> list[Finding]: ...
 
 

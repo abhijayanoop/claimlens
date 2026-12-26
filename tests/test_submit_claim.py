@@ -8,7 +8,7 @@ from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
 
 from claimlens.fakes import FakeBillReader, FakeLineChecker, fake_models
-from claimlens.models import Bill, Detection, Finding, Upload
+from claimlens.models import Bill, Detections, Finding, Upload
 
 from .conftest import JPEG, PDF, PNG, System
 
@@ -93,7 +93,7 @@ async def test_a_claim_that_breaks_an_approval_rule_is_not_decided_by_the_system
 ) -> None:
     class UndamagedLineChecker(FakeLineChecker):
         async def check(
-            self, bill: Bill, detections: list[Detection], photos: list[Upload]
+            self, bill: Bill, detections: Detections, photos: list[Upload]
         ) -> list[Finding]:
             findings = await super().check(bill, detections, photos)
             return [f.model_copy(update={"finding": "unsupported"}) for f in findings]

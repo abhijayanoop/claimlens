@@ -27,6 +27,15 @@ _Avoid_: Result, verdict, outcome
 One charge on the repair bill, checked on its own against the photos.
 _Avoid_: Item, charge
 
+**Part**:
+One of the 21 car parts the detectors can find. In a claim each is damaged, undamaged or not found.
+
+**Damage**:
+A visible fault of one kind, such as a dent or a scratch, found in an area of a photo.
+
+**Detections**:
+The parts and damage found in a claim's photos. They are evidence for findings, not findings.
+
 **Finding**:
 The conclusion on one bill line: supported, linked, unsupported or unexplained.
 _Avoid_: Line decision, line status

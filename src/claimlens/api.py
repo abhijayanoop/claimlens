@@ -136,6 +136,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
             "state": claim["state"],
             "submitted_at": claim["submitted_at"],
             "photos": [{"id": p.id, "content_type": p.content_type} for p in photos],
+            "detections": claim["detections"],
             "findings": [
                 {
                     "line_no": line["line_no"],

@@ -14,11 +14,12 @@ from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from claimlens.approval import refusal_reasons, review_recommendation
+    from claimlens.damage import Cutoffs, confident, part_statuses
     from claimlens.models import (
         Bill,
         BillNotRead,
         BudgetExhausted,
-        Detection,
+        Detections,
         Finding,
         Models,
         ReusedPhoto,
@@ -48,10 +49,13 @@ BUDGET_WAIT = timedelta(minutes=10)
 class Steps:
     """The steps of an assessment. Each can safely run twice."""
 
-    def __init__(self, store: Store, models: Models, approval_limit_paise: int) -> None:
+    def __init__(
+        self, store: Store, models: Models, approval_limit_paise: int, cutoffs: Cutoffs
+    ) -> None:
         self.store = store
         self.models = models
         self.approval_limit_paise = approval_limit_paise
+        self.cutoffs = cutoffs
 
     @activity.defn
     async def start_assessing(self, claim_id: UUID) -> None:
@@ -65,8 +69,12 @@ class Steps:
         return await self.models.bill_reader.read(claim_id, today, bill)
 
     @activity.defn
-    async def detect_damage(self, claim_id: UUID) -> list[Detection]:
-        return await self.models.detector.detect(await self.store.uploads(claim_id, "photo"))
+    async def detect_damage(self, claim_id: UUID) -> Detections:
+        photos = await self.store.uploads(claim_id, "photo")
+        found = confident(await self.models.detector.detect(photos), self.cutoffs)
+        statuses = part_statuses(found, self.cutoffs.overlap)
+        await self.store.save_detections(claim_id, found, statuses)
+        return found
 
     @activity.defn
     async def find_reused_photos(self, claim_id: UUID) -> list[ReusedPhoto]:
@@ -83,7 +91,7 @@ class Steps:
 
     @activity.defn
     async def check_lines(
-        self, claim_id: UUID, bill: Bill, detections: list[Detection]
+        self, claim_id: UUID, bill: Bill, detections: Detections
     ) -> list[Finding]:
         photos = await self.store.uploads(claim_id, "photo")
         return await self.models.line_checker.check(bill, detections, photos)

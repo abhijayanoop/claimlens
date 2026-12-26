@@ -16,7 +16,16 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from claimlens.approval import APPROVAL_REASON
-from claimlens.models import Bill, DecisionValue, Finding, FindingValue, Recommendation, Upload
+from claimlens.damage import PartStatus
+from claimlens.models import (
+    Bill,
+    DecisionValue,
+    Detections,
+    Finding,
+    FindingValue,
+    Recommendation,
+    Upload,
+)
 
 UploadKind = Literal["photo", "bill"]
 
@@ -103,6 +112,16 @@ class Store:
                 "UPDATE claims SET state = 'assessing'"
                 " WHERE id = %s AND state IN ('submitted', 'failed')",
                 (claim_id,),
+            )
+
+    async def save_detections(
+        self, claim_id: UUID, found: Detections, statuses: dict[str, PartStatus]
+    ) -> None:
+        document = found.model_dump(mode="json") | {"part_statuses": statuses}
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE claims SET detections = %s WHERE id = %s AND state = 'assessing'",
+                (Jsonb(document), claim_id),
             )
 
     async def finish_assessment(

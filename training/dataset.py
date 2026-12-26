@@ -10,6 +10,8 @@ from numpy.typing import NDArray
 from pycocotools.coco import COCO
 from pycocotools.cocoeval import COCOeval
 
+from claimlens.damage import lies_on
+
 SPLITS = {"train": 0.70, "val": 0.15, "test": 0.15}
 
 
@@ -131,13 +133,6 @@ def score(
             for name, i in ids.items()
         },
     }
-
-
-def lies_on(damage: Box, part: Box) -> bool:
-    """Whether at least half of the damage box is inside the part box."""
-    width = min(damage.x + damage.width, part.x + part.width) - max(damage.x, part.x)
-    height = min(damage.y + damage.height, part.y + part.height) - max(damage.y, part.y)
-    return max(width, 0) * max(height, 0) >= 0.5 * damage.width * damage.height
 
 
 def damaged_parts(

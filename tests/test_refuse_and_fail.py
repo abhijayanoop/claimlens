@@ -9,14 +9,14 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.service import RPCError, RPCStatusCode
 
 from claimlens.fakes import FakeBillReader, FakeDetector, FakeLineChecker, fake_models
-from claimlens.models import Bill, Detection, Finding, LineChecker, Models, Upload
+from claimlens.models import Bill, Detections, Finding, LineChecker, Models, Upload
 
 from .conftest import System
 
 
 class NoCarDetector(FakeDetector):
-    async def detect(self, photos: list[Upload]) -> list[Detection]:
-        return []
+    async def detect(self, photos: list[Upload]) -> Detections:
+        return Detections(model_version="fake", parts=[], damage=[])
 
 
 class BlankBillReader(FakeBillReader):
@@ -61,7 +61,7 @@ class UnavailableLineChecker(FakeLineChecker):
         self.waits: list[timedelta] = []
 
     async def check(
-        self, bill: Bill, detections: list[Detection], photos: list[Upload]
+        self, bill: Bill, detections: Detections, photos: list[Upload]
     ) -> list[Finding]:
         info = activity.info()
         self.waits.append(info.current_attempt_scheduled_time - info.scheduled_time)

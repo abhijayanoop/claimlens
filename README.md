@@ -1,16 +1,18 @@
 # ClaimLens
 
 Assesses vehicle damage claims by checking a repair bill against photos of the damage.
-Claude Sonnet 5.6 reads the bill. Damage detection, line checking and the reused-photo check are fakes for now (the detectors are [trained](#train-the-detectors) but not connected), so the findings are made up: any readable bill that adds up and is within the limit is approved.
+Claude Sonnet 5.6 reads the bill and two [trained](#train-the-detectors) detectors find car parts and damage in the photos. Line checking and the reused-photo check are fakes for now, so the findings are made up: any claim with a car, a readable bill that adds up and a total within the limit is approved.
 
 ## Run it
 
-Reading bills needs a Claude API key, and costs money.
+Reading bills needs a Claude API key, and costs money. The detectors need their weights in `weights/`, which are not in Git, so [train them](#train-the-detectors) first.
 
 ```sh
 export ANTHROPIC_API_KEY=...
 docker compose up --build --wait
 ```
+
+The detectors run on the CPU. With an NVIDIA GPU, use `docker compose -f compose.yaml -f compose.gpu.yaml up --build --wait`. The first build downloads torch, which is several GB.
 
 The API is at http://127.0.0.1:8000/docs and the Temporal UI at http://127.0.0.1:8233. Both listen on localhost only.
 
@@ -29,9 +31,19 @@ Claude calls are limited to $2 a day (`CLAUDE_DAILY_BUDGET_USD`). Each call sets
 
 If Sonnet 5.6 declines a bill, Claude Sonnet 5 reads it (Anthropic's server-side fallback, same price).
 
+## Parts and damage
+
+A claim's `detections` lists what was found, each with a confidence and an `area`: the photo, and a box as fractions of its width and height, with the photo turned upright. `part_statuses` says for each of the 21 parts whether it is `damaged`, `undamaged` or `not found`, and `model_version` names the weights used.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DAMAGE_CONFIDENCE` | 0.35 | Damage below this is dropped |
+| `PART_CONFIDENCE` | 0.5 | Parts below this are dropped |
+| `PART_OVERLAP` | 0.5 | Share of a damage box that must be on a part to count for it |
+
 ## When a claim can't be assessed
 
-A claim with no car in any photo, or nothing readable on the bill, is `refused` and says why in `refusal_reasons`; upload again as a new claim.
+A claim with no car part found in any photo, or nothing readable on the bill, is `refused` and says why in `refusal_reasons`; upload again as a new claim.
 
 A step that hits a technical fault is retried with backoff for up to an hour. After that the claim is `failed`, and an operator can retry it:
 
@@ -55,7 +67,7 @@ Tables are created only once, so after pulling a change to `schema.sql` run `doc
 
 ## Train the detectors
 
-Two RT-DETRv2-R18 detectors, one for damage and one for car parts, trained on the MIT-licensed [Car Parts and Damages](https://huggingface.co/datasets/DrBimmer/car-parts-and-damage-dataset) dataset by DrBimmer. They are not used by the app yet. Needs an NVIDIA GPU (measured on an 8 GB RTX 5050).
+Two RT-DETRv2-R18 detectors, one for damage and one for car parts, trained on the MIT-licensed [Car Parts and Damages](https://huggingface.co/datasets/DrBimmer/car-parts-and-damage-dataset) dataset by DrBimmer. Needs an NVIDIA GPU (measured on an 8 GB RTX 5050).
 
 ```sh
 uv run --group train python training/train.py

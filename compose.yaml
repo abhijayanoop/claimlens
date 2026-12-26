@@ -14,6 +14,10 @@ x-app: &app
     API_HOST: 0.0.0.0 # inside the container only
     APPROVAL_LIMIT_PAISE: # passed through if set; the default is in approval.py
     CLAUDE_DAILY_BUDGET_USD: # passed through if set; the default is 2
+    DETECTOR_URL: http://detector:8001
+    DAMAGE_CONFIDENCE: # these three are passed through if set; the defaults are in damage.py
+    PART_CONFIDENCE:
+    PART_OVERLAP:
   volumes:
     - uploads:/uploads
 
@@ -45,6 +49,24 @@ services:
       interval: 2s
       retries: 30
 
+  # Not published: only the worker asks it anything. CPU unless compose.gpu.yaml is added.
+  detector:
+    build: { context: ., target: detector }
+    image: claimlens-detector
+    command: python -m claimlens.detector
+    init: true
+    restart: unless-stopped
+    environment:
+      API_HOST: 0.0.0.0 # inside the container only
+      WEIGHTS_DIR: /weights
+      HF_HUB_OFFLINE: 1 # everything it loads is in the weights folder
+    volumes:
+      - ./weights:/weights:ro
+    healthcheck:
+      test: python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"
+      interval: 3s
+      retries: 40
+
   api:
     <<: *app
     command: python -m claimlens.api
@@ -66,6 +88,7 @@ services:
       ANTHROPIC_API_KEY: # only the worker calls Claude
     depends_on:
       api: { condition: service_healthy } # the API creates the tables
+      detector: { condition: service_healthy }
 
 volumes:
   db:

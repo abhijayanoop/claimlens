@@ -11,7 +11,7 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 
 from claimlens.fakes import FakeLineChecker, fake_models
-from claimlens.models import Bill, Detection, Finding, Upload
+from claimlens.models import Bill, Detections, Finding, Upload
 from claimlens.store import open_store
 from claimlens.worker import create_worker
 
@@ -21,7 +21,7 @@ class NeverEndingLineChecker(FakeLineChecker):
         self.marker = marker
 
     async def check(
-        self, bill: Bill, detections: list[Detection], photos: list[Upload]
+        self, bill: Bill, detections: Detections, photos: list[Upload]
     ) -> list[Finding]:
         self.marker.touch()
         await asyncio.Event().wait()

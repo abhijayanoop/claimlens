@@ -9,6 +9,7 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 
 from claimlens.approval import DEFAULT_APPROVAL_LIMIT_PAISE
+from claimlens.damage import Cutoffs
 
 TASK_QUEUE = "claims"
 
@@ -21,6 +22,8 @@ class Settings:
     api_host: str
     approval_limit_paise: int
     daily_budget_microusd: int
+    detector_url: str
+    cutoffs: Cutoffs
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -35,6 +38,12 @@ class Settings:
             # Given in dollars, kept in millionths of one.
             daily_budget_microusd=int(
                 Decimal(os.environ.get("CLAUDE_DAILY_BUDGET_USD") or "2") * 1_000_000
+            ),
+            detector_url=os.environ.get("DETECTOR_URL", "http://127.0.0.1:8001"),
+            cutoffs=Cutoffs(
+                damage=float(os.environ.get("DAMAGE_CONFIDENCE") or Cutoffs.damage),
+                part=float(os.environ.get("PART_CONFIDENCE") or Cutoffs.part),
+                overlap=float(os.environ.get("PART_OVERLAP") or Cutoffs.overlap),
             ),
         )
 

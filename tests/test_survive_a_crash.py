@@ -14,6 +14,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
+from claimlens.damage import PartStatus
 from claimlens.fakes import (
     FakeBillReader,
     FakeDetector,
@@ -21,7 +22,15 @@ from claimlens.fakes import (
     FakePhotoChecker,
     fake_models,
 )
-from claimlens.models import Bill, Detection, Finding, Models, Recommendation, ReusedPhoto, Upload
+from claimlens.models import (
+    Bill,
+    Detections,
+    Finding,
+    Models,
+    Recommendation,
+    ReusedPhoto,
+    Upload,
+)
 from claimlens.store import Store
 from claimlens.worker import create_worker
 
@@ -43,7 +52,7 @@ def counting_models(calls: Counter[str]) -> Models:
             return await super().read(claim_id, today, bill)
 
     class Detector(FakeDetector):
-        async def detect(self, photos: list[Upload]) -> list[Detection]:
+        async def detect(self, photos: list[Upload]) -> Detections:
             calls["detect_damage"] += 1
             return await super().detect(photos)
 
@@ -54,7 +63,7 @@ def counting_models(calls: Counter[str]) -> Models:
 
     class LineChecker(FakeLineChecker):
         async def check(
-            self, bill: Bill, detections: list[Detection], photos: list[Upload]
+            self, bill: Bill, detections: Detections, photos: list[Upload]
         ) -> list[Finding]:
             calls["check_lines"] += 1
             return await super().check(bill, detections, photos)
@@ -101,7 +110,7 @@ async def test_a_claim_finishes_after_its_worker_is_killed_without_repeating_com
 
 class BrokenLineChecker(FakeLineChecker):
     async def check(
-        self, bill: Bill, detections: list[Detection], photos: list[Upload]
+        self, bill: Bill, detections: Detections, photos: list[Upload]
     ) -> list[Finding]:
         raise ApplicationError("broken", non_retryable=True)
 
@@ -128,6 +137,8 @@ async def test_running_any_step_twice_leaves_the_same_stored_result(
         for finding in claim["findings"]:
             if area := finding["evidence"]["photo_area"]:
                 del area["photo_id"]
+        for box in claim["detections"]["parts"] + claim["detections"]["damage"]:
+            del box["area"]["photo_id"]
         if claim["decision"]:
             del claim["decision"]["decided_at"]
         return claim
@@ -144,6 +155,12 @@ class EverythingTwiceStore(Store):
     async def start_assessing(self, claim_id: UUID) -> None:
         for _ in range(2):
             await super().start_assessing(claim_id)
+
+    async def save_detections(
+        self, claim_id: UUID, found: Detections, statuses: dict[str, PartStatus]
+    ) -> None:
+        for _ in range(2):
+            await super().save_detections(claim_id, found, statuses)
 
     async def finish_assessment(
         self,

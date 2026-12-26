@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS claims (
     recommendation text CHECK (recommendation IN ('approve', 'reject')),
     review_reasons text[],
     refusal_reasons text[],
+    -- The boxes that passed the cut-offs, each part's status and the model version.
+    detections jsonb,
     decision text CHECK (decision IN ('approved', 'rejected')),
     decided_by text CHECK (decided_by IN ('system', 'reviewer')),
     decision_reason text,

@@ -14,7 +14,7 @@ from dataset import damaged_parts
 from train import DATA, RESULTS, WEIGHTS, load_labels, predict
 from transformers import AutoImageProcessor, AutoModelForObjectDetection
 
-PART_CUTOFF = 0.5
+from claimlens.damage import Cutoffs
 
 
 def main() -> None:
@@ -36,7 +36,7 @@ def main() -> None:
         processor = AutoImageProcessor.from_pretrained(folder)
         names = [model.config.id2label[i] for i in range(model.config.num_labels)]
         found[kind] = predict(model, processor, photos, names)
-    parts = [[box for box, sure in photo if sure >= PART_CUTOFF] for photo in found["parts"]]
+    parts = [[box for box, sure in photo if sure >= Cutoffs.part] for photo in found["parts"]]
     truth = [boxes for _, boxes in photos]
 
     rows = []
