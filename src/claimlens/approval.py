@@ -35,6 +35,11 @@ def review_recommendation(
         finding = by_line.get(line.line_no)
         if finding is None:
             reasons.append(f"Line {line.line_no} has no finding.")
+        elif finding.disputed:
+            reasons.append(
+                f"Line {line.line_no} is disputed:"
+                " the detector and Claude do not agree on it, or Claude could not tell."
+            )
         elif finding.finding == "unsupported":
             reasons.append(
                 f"Line {line.line_no} is unsupported: the photos show the part undamaged."

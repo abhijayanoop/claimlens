@@ -8,7 +8,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from claimlens.approval import DEFAULT_APPROVAL_LIMIT_PAISE
-from claimlens.claude import SonnetBillReader
+from claimlens.claude import SonnetBillReader, SonnetLineChecker
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
 from claimlens.damage import DEFAULT_CUTOFFS, Cutoffs
 from claimlens.detector_client import DetectorService
@@ -54,10 +54,11 @@ async def main() -> None:
         # No retries in the SDK: Temporal retries the step, and each request reserves its own cost.
         client = AsyncAnthropic(max_retries=0, timeout=90)
         reader = SonnetBillReader(client, store, settings.daily_budget_microusd)
+        checker = SonnetLineChecker(client, store, settings.daily_budget_microusd)
         worker = create_worker(
             temporal,
             store,
-            fake_models(bill_reader=reader, detector=DetectorService(http)),
+            fake_models(reader, DetectorService(http), checker),
             approval_limit_paise=settings.approval_limit_paise,
             cutoffs=settings.cutoffs,
         )

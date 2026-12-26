@@ -36,6 +36,11 @@ def test_a_clear_claim_at_exactly_the_limit_is_approved() -> None:
         (bill(), [SUPPORTED, Finding(line_no=2, finding="unsupported")], "Line 2 is unsupported"),
         (bill(), [SUPPORTED, Finding(line_no=2, finding="unexplained")], "Line 2 is unexplained"),
         (bill(), [SUPPORTED], "Line 2 has no finding"),
+        (
+            bill(),
+            [SUPPORTED, Finding(line_no=2, finding="supported", disputed=True)],
+            "Line 2 is disputed",
+        ),
         (bill(), [SUPPORTED, Finding(line_no=2, finding="linked")], "Line 2 is linked, but"),
         (
             bill(),
@@ -49,6 +54,7 @@ def test_a_clear_claim_at_exactly_the_limit_is_approved() -> None:
         "unsupported line",
         "unexplained line",
         "line without a finding",
+        "disputed line",
         "link to nothing",
         "link to an unsupported line",
         "no lines",

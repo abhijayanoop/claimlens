@@ -1,6 +1,7 @@
 """Stand-ins for the real models. By default they describe one clear claim."""
 
 from datetime import date
+from typing import cast
 from uuid import UUID
 
 from claimlens.models import (
@@ -10,13 +11,15 @@ from claimlens.models import (
     Box,
     Detections,
     Detector,
-    Finding,
+    LineCheck,
     LineChecker,
     Models,
+    PartName,
     PhotoArea,
     PhotoChecker,
     ReusedPhoto,
     Upload,
+    Verdict,
 )
 
 
@@ -47,22 +50,30 @@ class FakeDetector:
 
 class FakeLineChecker:
     async def check(
-        self, bill: Bill, detections: Detections, photos: list[Upload]
-    ) -> list[Finding]:
-        """Supports the first line with the first damage found and links the rest to it.
+        self,
+        claim_id: UUID,
+        today: date,
+        bill: Bill,
+        detections: Detections,
+        photos: list[Upload],
+    ) -> list[LineCheck]:
+        """Takes the first line for the first part found, and the rest for its paint.
 
-        With no damage found nothing explains a line, so the claim cannot be approved (ADR-0001).
+        It says what a detector that found damage on that part would: supported if there is any
+        damage, else unsupported.
         """
-        if not detections.damage:
-            return [Finding(line_no=line.line_no, finding="unexplained") for line in bill.lines]
-        first, *rest = bill.lines
-        area = detections.damage[0].area
+        part = cast(PartName, detections.parts[0].name)
+        verdict: Verdict = "supported" if detections.damage else "unsupported"
+        area = (detections.damage or detections.parts)[0].area
         return [
-            Finding(line_no=first.line_no, finding="supported", photo_area=area),
-            *(
-                Finding(line_no=line.line_no, finding="linked", linked_line_no=first.line_no)
-                for line in rest
-            ),
+            LineCheck(
+                line_no=line.line_no,
+                part=part,
+                work="part" if number == 0 else "paint",
+                verdict=verdict,
+                photo_area=area,
+            )
+            for number, line in enumerate(bill.lines)
         ]
 
 

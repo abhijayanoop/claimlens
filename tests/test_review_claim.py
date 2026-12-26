@@ -6,20 +6,17 @@ from uuid import UUID
 
 import pytest
 
-from claimlens.fakes import FakeBillReader, FakeLineChecker, FakePhotoChecker, fake_models
-from claimlens.models import Bill, Detections, Finding, Models, ReusedPhoto, Upload
+from claimlens.fakes import FakeBillReader, FakeDetector, FakePhotoChecker, fake_models
+from claimlens.models import Bill, Detections, Models, ReusedPhoto, Upload
 
 from .conftest import System
 
 
-class UndamagedLineChecker(FakeLineChecker):
-    """Finds the first line unsupported, which also breaks the second line's link to it."""
+class UndamagedDetector(FakeDetector):
+    """Sees the bumper and no damage, so both sources find its lines unsupported."""
 
-    async def check(
-        self, bill: Bill, detections: Detections, photos: list[Upload]
-    ) -> list[Finding]:
-        first, *rest = await super().check(bill, detections, photos)
-        return [first.model_copy(update={"finding": "unsupported"}), *rest]
+    async def detect(self, photos: list[Upload]) -> Detections:
+        return (await super().detect(photos)).model_copy(update={"damage": []})
 
 
 class WrongTotalBillReader(FakeBillReader):
@@ -36,7 +33,7 @@ class ReusedPhotoChecker(FakePhotoChecker):
 
 async def claim_in_review(system: System, models: Models | None = None) -> Any:
     claim_id = (await system.submit()).json()["id"]
-    async with system.worker(models or fake_models(line_checker=UndamagedLineChecker())):
+    async with system.worker(models or fake_models(detector=UndamagedDetector())):
         return await system.wait_for(claim_id, "in_review")
 
 
@@ -63,7 +60,7 @@ async def test_the_review_queue_lists_only_claims_in_review_oldest_first_with_re
                 "value": "reject",
                 "reasons": [
                     "Line 1 is unsupported: the photos show the part undamaged.",
-                    "Line 2 is linked, but not to a supported line.",
+                    "Line 2 is unsupported: the photos show the part undamaged.",
                 ],
             },
         }
@@ -147,7 +144,7 @@ async def test_a_claim_waits_in_review_with_nothing_left_running_that_could_deci
     system: System,
 ) -> None:
     claim_id = (await system.submit()).json()["id"]
-    async with system.worker(fake_models(line_checker=UndamagedLineChecker())):
+    async with system.worker(fake_models(detector=UndamagedDetector())):
         # The test server skips over any timer, so a decision by timeout would show up here.
         await system.temporal.get_workflow_handle(claim_id).result()
 
@@ -161,7 +158,7 @@ async def test_the_system_does_not_reject_even_when_everything_is_wrong(system: 
         system,
         fake_models(
             bill_reader=WrongTotalBillReader(),
-            line_checker=UndamagedLineChecker(),
+            detector=UndamagedDetector(),
             photo_checker=ReusedPhotoChecker(),
         ),
     )

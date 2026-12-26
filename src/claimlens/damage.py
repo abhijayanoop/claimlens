@@ -3,32 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from claimlens.models import Box, Detections
-
-# Every class of the parts detector.
-PARTS = (
-    "Back-bumper",
-    "Back-door",
-    "Back-wheel",
-    "Back-window",
-    "Back-windshield",
-    "Fender",
-    "Front-bumper",
-    "Front-door",
-    "Front-wheel",
-    "Front-window",
-    "Grille",
-    "Headlight",
-    "Hood",
-    "License-plate",
-    "Mirror",
-    "Quarter-panel",
-    "Rocker-panel",
-    "Roof",
-    "Tail-light",
-    "Trunk",
-    "Windshield",
-)
+from claimlens.models import PARTS, Box, Detections
 
 PartStatus = Literal["damaged", "undamaged", "not found"]
 

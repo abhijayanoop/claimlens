@@ -7,11 +7,11 @@ import httpx
 import pytest
 from PIL import Image
 
-from claimlens.damage import DEFAULT_CUTOFFS, PARTS, Cutoffs
+from claimlens.damage import DEFAULT_CUTOFFS, Cutoffs
 from claimlens.detector import Found, create_detector_app
 from claimlens.detector_client import DetectorService
 from claimlens.fakes import FakeDetector, fake_models
-from claimlens.models import Box, Detections, PhotoArea, Upload
+from claimlens.models import PARTS, Box, Detections, PhotoArea, Upload
 from claimlens.worker import create_worker
 
 from .conftest import System
@@ -99,8 +99,8 @@ async def test_the_cutoffs_decide_what_counts(
     system: System, cutoffs: Cutoffs, status: str, shown: int
 ) -> None:
     detector = ScriptedDetector([("Hood", 0.9, 0.0, 0.3)], [("Dent", 0.3, 0.2, 0.15)])
-    # With no damage left, nothing explains the bill, so the claim waits for a reviewer.
-    state = "decided" if shown else "in_review"
+    # Sonnet's "supported" needs the detector to see damage on the part too.
+    state = "decided" if status == "damaged" else "in_review"
 
     found = (await assess(system, detector, state, cutoffs))["detections"]
 

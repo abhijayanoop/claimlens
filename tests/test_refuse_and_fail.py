@@ -2,6 +2,7 @@ import asyncio
 import uuid
 from datetime import date, timedelta
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from temporalio import activity
@@ -9,7 +10,14 @@ from temporalio.client import Client, WorkflowFailureError
 from temporalio.service import RPCError, RPCStatusCode
 
 from claimlens.fakes import FakeBillReader, FakeDetector, FakeLineChecker, fake_models
-from claimlens.models import Bill, Detections, Finding, LineChecker, Models, Upload
+from claimlens.models import (
+    Bill,
+    Detections,
+    LineCheck,
+    LineChecker,
+    Models,
+    Upload,
+)
 
 from .conftest import System
 
@@ -61,8 +69,13 @@ class UnavailableLineChecker(FakeLineChecker):
         self.waits: list[timedelta] = []
 
     async def check(
-        self, bill: Bill, detections: Detections, photos: list[Upload]
-    ) -> list[Finding]:
+        self,
+        claim_id: UUID,
+        today: date,
+        bill: Bill,
+        detections: Detections,
+        photos: list[Upload],
+    ) -> list[LineCheck]:
         info = activity.info()
         self.waits.append(info.current_attempt_scheduled_time - info.scheduled_time)
         raise ConnectionError("the model is unreachable")

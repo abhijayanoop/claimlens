@@ -272,6 +272,7 @@ dependencies = [
     { name = "anthropic" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "pillow" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
     { name = "python-multipart" },
@@ -281,7 +282,6 @@ dependencies = [
 
 [package.dev-dependencies]
 detector = [
-    { name = "pillow" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "python_full_version < '3.15' and sys_platform == 'darwin'" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
     { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform == 'win32'" },
@@ -293,7 +293,6 @@ detector = [
 dev = [
     { name = "mypy" },
     { name = "numpy" },
-    { name = "pillow" },
     { name = "pycocotools" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -301,7 +300,6 @@ dev = [
     { name = "testcontainers" },
 ]
 train = [
-    { name = "pillow" },
     { name = "scipy" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "python_full_version < '3.15' and sys_platform == 'darwin'" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
@@ -317,6 +315,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=2.25.0" },
     { name = "fastapi", specifier = ">=0.168.4" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pillow", specifier = ">=13.0.0" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3.11" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "python-multipart", specifier = ">=0.0.37" },
@@ -326,7 +325,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 detector = [
-    { name = "pillow", specifier = ">=13.0.0" },
     { name = "torch", marker = "sys_platform != 'win32'", specifier = "==2.11.*", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'win32'", specifier = "==2.11.*", index = "https://download.pytorch.org/whl/cu128" },
     { name = "torchvision", marker = "sys_platform != 'win32'", specifier = "==0.26.*", index = "https://download.pytorch.org/whl/cpu" },
@@ -336,7 +334,6 @@ detector = [
 dev = [
     { name = "mypy", specifier = ">=2.5.0" },
     { name = "numpy", specifier = ">=2.5.5" },
-    { name = "pillow", specifier = ">=13.0.0" },
     { name = "pycocotools", specifier = ">=2.0.11" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
@@ -344,7 +341,6 @@ dev = [
     { name = "testcontainers", extras = ["postgres"], specifier = ">=4.16.0" },
 ]
 train = [
-    { name = "pillow", specifier = ">=13.0.0" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "torch", marker = "sys_platform != 'win32'", specifier = "==2.11.*", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'win32'", specifier = "==2.11.*", index = "https://download.pytorch.org/whl/cu128" },

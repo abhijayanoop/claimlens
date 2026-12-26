@@ -7,10 +7,11 @@ import pytest
 from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
 
-from claimlens.fakes import FakeBillReader, FakeLineChecker, fake_models
-from claimlens.models import Bill, Detections, Finding, Upload
+from claimlens.fakes import FakeBillReader, fake_models
+from claimlens.models import Bill, Upload
 
 from .conftest import JPEG, PDF, PNG, System
+from .test_review_claim import UndamagedDetector
 
 
 class HeldBillReader(FakeBillReader):
@@ -62,6 +63,7 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
             "description": "Front bumper replacement",
             "amount_paise": 850000,
             "finding": "supported",
+            "disputed": False,
             "evidence": {
                 "photo_area": {
                     "photo_id": photo["id"],
@@ -79,6 +81,7 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
             "description": "Front bumper painting",
             "amount_paise": 320050,
             "finding": "linked",
+            "disputed": False,
             "evidence": {"photo_area": None, "linked_line_no": 1},
             "correction": None,
         },
@@ -91,15 +94,8 @@ async def test_a_claim_shows_each_finding_with_its_evidence_and_money_in_paise(
 async def test_a_claim_that_breaks_an_approval_rule_is_not_decided_by_the_system(
     system: System,
 ) -> None:
-    class UndamagedLineChecker(FakeLineChecker):
-        async def check(
-            self, bill: Bill, detections: Detections, photos: list[Upload]
-        ) -> list[Finding]:
-            findings = await super().check(bill, detections, photos)
-            return [f.model_copy(update={"finding": "unsupported"}) for f in findings]
-
     claim_id = (await system.submit()).json()["id"]
-    async with system.worker(fake_models(line_checker=UndamagedLineChecker())):
+    async with system.worker(fake_models(detector=UndamagedDetector())):
         claim = await system.wait_for(claim_id, "in_review")
 
     assert claim["decision"] is None

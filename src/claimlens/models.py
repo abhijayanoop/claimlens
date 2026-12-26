@@ -6,7 +6,7 @@ Fakes and real implementations are interchangeable behind these protocols.
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -19,6 +19,38 @@ class Upload:
     id: UUID
     path: Path
     content_type: str
+
+
+# Every class of the parts detector.
+PartName = Literal[
+    "Back-bumper",
+    "Back-door",
+    "Back-wheel",
+    "Back-window",
+    "Back-windshield",
+    "Fender",
+    "Front-bumper",
+    "Front-door",
+    "Front-wheel",
+    "Front-window",
+    "Grille",
+    "Headlight",
+    "Hood",
+    "License-plate",
+    "Mirror",
+    "Quarter-panel",
+    "Rocker-panel",
+    "Roof",
+    "Tail-light",
+    "Trunk",
+    "Windshield",
+]
+PARTS: tuple[PartName, ...] = get_args(PartName)
+
+# What a bill line charges for: the part itself (replaced or repaired), or work that goes with it.
+Work = Literal["part", "paint", "labour", "fitting", "other"]
+# What Sonnet saw of the part a line names.
+Verdict = Literal["supported", "unsupported", "unexplained", "unclear"]
 
 
 class BillLine(BaseModel):
@@ -71,6 +103,18 @@ class Finding(BaseModel):
     finding: FindingValue
     photo_area: PhotoArea | None = None
     linked_line_no: int | None = None
+    # The detector and Sonnet disagree, or Sonnet could not tell.
+    disputed: bool = False
+
+
+class LineCheck(BaseModel):
+    """What Sonnet makes of one bill line. The finding is worked out from it."""
+
+    line_no: int
+    part: PartName | None
+    work: Work
+    verdict: Verdict
+    photo_area: PhotoArea | None = None
 
 
 class ReusedPhoto(BaseModel):
@@ -90,8 +134,8 @@ class BudgetExhausted(Exception):
     """No Claude call fits in what is left of today's budget. The claim waits."""
 
 
-class BillNotRead(Exception):
-    """Reading the bill cannot succeed by trying again. The claim fails."""
+class ClaudeCannotAnswer(Exception):
+    """A Claude call cannot succeed by trying again. The claim fails."""
 
 
 class BillReader(Protocol):
@@ -104,8 +148,13 @@ class Detector(Protocol):
 
 class LineChecker(Protocol):
     async def check(
-        self, bill: Bill, detections: Detections, photos: list[Upload]
-    ) -> list[Finding]: ...
+        self,
+        claim_id: UUID,
+        today: date,
+        bill: Bill,
+        detections: Detections,
+        photos: list[Upload],
+    ) -> list[LineCheck]: ...
 
 
 class PhotoChecker(Protocol):

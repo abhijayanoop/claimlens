@@ -1,0 +1,95 @@
+"""The finding on each bill line, from what the detector and Sonnet each saw.
+
+Models say what a line is for and what the photos show. This code alone decides what agrees and
+what is linked.
+"""
+
+from collections import Counter
+
+from claimlens.damage import PartStatus
+from claimlens.models import Bill, Finding, FindingValue, LineCheck, PartName, Verdict, Work
+
+# What Sonnet has to say to agree with the detector.
+_AGREES: dict[PartStatus, Verdict] = {
+    "damaged": "supported",
+    "undamaged": "unsupported",
+    "not found": "unexplained",
+}
+
+_FITTED: frozenset[Work] = frozenset({"labour", "fitting"})
+_PAINTED: frozenset[Work] = _FITTED | {"paint"}
+
+# The fixed link table: the work that normally goes with each part.
+LINKS: dict[PartName, frozenset[Work]] = {
+    "Back-bumper": _PAINTED,
+    "Back-door": _PAINTED,
+    "Back-wheel": _FITTED,
+    "Back-window": _FITTED,
+    "Back-windshield": _FITTED,
+    "Fender": _PAINTED,
+    "Front-bumper": _PAINTED,
+    "Front-door": _PAINTED,
+    "Front-wheel": _FITTED,
+    "Front-window": _FITTED,
+    "Grille": _PAINTED,
+    "Headlight": _FITTED,
+    "Hood": _PAINTED,
+    "License-plate": _FITTED,
+    "Mirror": _PAINTED,
+    "Quarter-panel": _PAINTED,
+    "Rocker-panel": _PAINTED,
+    "Roof": _PAINTED,
+    "Tail-light": _FITTED,
+    "Trunk": _PAINTED,
+    "Windshield": _FITTED,
+}
+
+
+def _judged(line_no: int, check: LineCheck, status: PartStatus) -> Finding:
+    """The finding on a line that names a visible part."""
+    verdict = check.verdict
+    # A claim about what a photo shows counts only if it says where.
+    if verdict in ("supported", "unsupported") and check.photo_area is None:
+        verdict = "unclear"
+    finding: FindingValue = "unexplained" if verdict == "unclear" else verdict
+    return Finding(
+        line_no=line_no,
+        finding=finding,
+        photo_area=check.photo_area,
+        disputed=verdict != _AGREES[status],
+    )
+
+
+def judge(bill: Bill, checks: list[LineCheck], statuses: dict[str, PartStatus]) -> list[Finding]:
+    """One finding for every line of the bill."""
+    answers = Counter(check.line_no for check in checks)
+    readable = {line.line_no for line in bill.lines if line.description is not None}
+    # A line answered twice is left out, like one not answered: neither answer can be trusted.
+    named = {
+        check.line_no: (check, check.part)
+        for check in checks
+        if check.part is not None and answers[check.line_no] == 1 and check.line_no in readable
+    }
+    judged = {
+        line_no: _judged(line_no, check, statuses.get(part, "not found"))
+        for line_no, (check, part) in named.items()
+    }
+
+    # The line each part's work can be linked to. Agreed lines come last, so they win.
+    anchors = {
+        part: line_no
+        for line_no, (check, part) in sorted(
+            named.items(), key=lambda item: not judged[item[0]].disputed
+        )
+        if check.work == "part" and judged[line_no].finding == "supported"
+    }
+    for line_no, (check, part) in named.items():
+        if check.work in LINKS[part] and part in anchors:
+            judged[line_no] = Finding(
+                line_no=line_no, finding="linked", linked_line_no=anchors[part]
+            )
+
+    return [
+        judged.get(line.line_no) or Finding(line_no=line.line_no, finding="unexplained")
+        for line in bill.lines
+    ]

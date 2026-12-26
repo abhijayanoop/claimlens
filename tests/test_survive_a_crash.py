@@ -26,6 +26,7 @@ from claimlens.models import (
     Bill,
     Detections,
     Finding,
+    LineCheck,
     Models,
     Recommendation,
     ReusedPhoto,
@@ -63,10 +64,15 @@ def counting_models(calls: Counter[str]) -> Models:
 
     class LineChecker(FakeLineChecker):
         async def check(
-            self, bill: Bill, detections: Detections, photos: list[Upload]
-        ) -> list[Finding]:
+            self,
+            claim_id: UUID,
+            today: date,
+            bill: Bill,
+            detections: Detections,
+            photos: list[Upload],
+        ) -> list[LineCheck]:
             calls["check_lines"] += 1
-            return await super().check(bill, detections, photos)
+            return await super().check(claim_id, today, bill, detections, photos)
 
     return fake_models(BillReader(), Detector(), LineChecker(), PhotoChecker())
 
@@ -110,8 +116,13 @@ async def test_a_claim_finishes_after_its_worker_is_killed_without_repeating_com
 
 class BrokenLineChecker(FakeLineChecker):
     async def check(
-        self, bill: Bill, detections: Detections, photos: list[Upload]
-    ) -> list[Finding]:
+        self,
+        claim_id: UUID,
+        today: date,
+        bill: Bill,
+        detections: Detections,
+        photos: list[Upload],
+    ) -> list[LineCheck]:
         raise ApplicationError("broken", non_retryable=True)
 
 

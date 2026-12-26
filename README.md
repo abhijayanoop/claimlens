@@ -1,11 +1,11 @@
 # ClaimLens
 
 Assesses vehicle damage claims by checking a repair bill against photos of the damage.
-Claude Sonnet 5.6 reads the bill and two [trained](#train-the-detectors) detectors find car parts and damage in the photos. Line checking and the reused-photo check are fakes for now, so the findings are made up: any claim with a car, a readable bill that adds up and a total within the limit is approved.
+Claude Sonnet 5.6 reads the bill and checks each line against the photos, and two [trained](#train-the-detectors) detectors find car parts and damage in them. The reused-photo check is a fake for now, so a reused photo is not caught.
 
 ## Run it
 
-Reading bills needs a Claude API key, and costs money. The detectors need their weights in `weights/`, which are not in Git, so [train them](#train-the-detectors) first.
+Reading bills and checking lines need a Claude API key, and costs money. The detectors need their weights in `weights/`, which are not in Git, so [train them](#train-the-detectors) first.
 
 ```sh
 export ANTHROPIC_API_KEY=...
@@ -29,7 +29,18 @@ A field Sonnet can't read is `null` and sends the claim to review. So does a bil
 
 Claude calls are limited to $2 a day (`CLAUDE_DAILY_BUDGET_USD`). Each call sets aside the most it could cost before it is sent, then records the real cost, shown per model in the claim's `claude_costs`. A call that got no answer may still be billed, so it stays at that worst case. When the budget is reached, claims wait in `assessing`, looking again every 10 minutes; it resets at midnight UTC.
 
-If Sonnet 5.6 declines a bill, Claude Sonnet 5 reads it (Anthropic's server-side fallback, same price).
+If Sonnet 5.6 declines a call, Claude Sonnet 5 answers it (Anthropic's server-side fallback, same price).
+
+## Findings
+
+Every bill line gets one finding: `supported`, `linked`, `unsupported` or `unexplained`.
+
+- For each line, Sonnet says which part it names, what work it charges for, and whether the photos show that part damaged. It is not told what the detectors found.
+- A line that names a part gets a finding when the detectors agree with Sonnet: damaged with `supported`, undamaged with `unsupported`, not found with `unexplained`. Otherwise, or if Sonnet can't tell, the line is `disputed`.
+- Paint, labour and fittings are `linked` to a supported line that replaces or repairs the same part, using a fixed table in `findings.py`. Glass, lights, wheels and number plates take no paint.
+- A line that names no part, such as a general "labour charges", is `unexplained`.
+
+A disputed, unsupported or unexplained line sends the claim to review.
 
 ## Parts and damage
 

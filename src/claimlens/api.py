@@ -143,6 +143,7 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
                     "description": line["description"],
                     "amount_paise": line["amount_paise"],
                     "finding": line["finding"],
+                    "disputed": line["disputed"],
                     "evidence": {
                         "photo_area": line["photo_area"],
                         "linked_line_no": line["linked_line_no"],
