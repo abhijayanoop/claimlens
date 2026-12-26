@@ -15,7 +15,7 @@ docker compose up --build --wait
 
 In Docker the detectors run on the CPU. The first build downloads torch, so it takes a while.
 
-The API is at http://127.0.0.1:8000/docs and the Temporal UI at http://127.0.0.1:8233. Both listen on localhost only.
+The app is at http://127.0.0.1:8000, the API docs at http://127.0.0.1:8000/docs and the Temporal UI at http://127.0.0.1:8233. Both listen on localhost only.
 
 ```sh
 curl -H "Idempotency-Key: my-first-claim" -F photos=@photo.jpg -F bill=@bill.pdf http://127.0.0.1:8000/claims
@@ -23,6 +23,12 @@ curl http://127.0.0.1:8000/claims/<id>
 ```
 
 Send 1 to 10 photos (JPEG or PNG) and one bill (PDF, JPEG or PNG), up to 10 MB each (7 MB for a bill photo). Repeating a request with the same key returns the same claim.
+
+## Screens
+
+Three React screens at http://127.0.0.1:8000: submit a claim, see its result, and work the review queue. The result screen follows the claim's state. Select a bill line to outline the photo area behind it, or to name its linked line. A claim in review can be corrected and decided there.
+
+Without Docker, the API serves them once `npm ci && npm run build` has run in `web/`.
 
 ## Bill reading and cost
 
@@ -176,4 +182,5 @@ uv run pytest
 uv run mypy
 uv run --group train mypy training  # the training script
 uv run ruff check
+cd web && npm ci && npm test && npm run build  # the screens; needs Node 22 or newer
 ```

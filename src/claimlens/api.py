@@ -2,12 +2,14 @@
 
 import asyncio
 from datetime import timedelta
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 import uvicorn
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
@@ -60,7 +62,9 @@ def _recommendation(claim: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> FastAPI:
+def create_app(
+    store: Store, temporal: Client, task_queue: str = TASK_QUEUE, web_dir: Path | None = None
+) -> FastAPI:
     app = FastAPI(title="ClaimLens")
 
     @app.exception_handler(WrongStateError)
@@ -232,6 +236,10 @@ def create_app(store: Store, temporal: Client, task_queue: str = TASK_QUEUE) -> 
         await store.decide(claim_id, decision.value, decision.reason)
         return await get_claim(claim_id)
 
+    # Last, so that the routes above come first. Without a build there is just the API.
+    if web_dir is not None and web_dir.is_dir():
+        app.mount("/", StaticFiles(directory=web_dir, html=True))
+
     return app
 
 
@@ -240,7 +248,8 @@ async def main() -> None:
     temporal = await connect_temporal(settings)
     async with open_store(settings.database_url, settings.upload_dir) as store:
         await store.create_schema()
-        app = create_app(store, temporal)
+        # Built by `npm run build` in web/, and by the Dockerfile.
+        app = create_app(store, temporal, web_dir=Path("web/dist"))
         await uvicorn.Server(uvicorn.Config(app, host=settings.api_host, port=8000)).serve()
 
 
