@@ -109,6 +109,14 @@ class Store:
             self._path(upload_id).unlink()
         return claim["id"], claim["state"], claim["trace_parent"]
 
+    async def trace_parent_of_key(self, idempotency_key: str) -> str | None:
+        async with self.pool.connection() as conn:
+            result = await conn.execute(
+                "SELECT trace_parent FROM claims WHERE idempotency_key = %s", (idempotency_key,)
+            )
+            row = await result.fetchone()
+            return row["trace_parent"] if row else None
+
     async def trace_parent(self, claim_id: UUID) -> str | None:
         async with self.pool.connection() as conn:
             result = await conn.execute(

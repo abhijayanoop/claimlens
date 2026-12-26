@@ -5,7 +5,9 @@ Temporal's TracingInterceptor carries the context into each step, and each attem
 
 import os
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from opentelemetry import propagate, trace
 from opentelemetry.context import Context
@@ -82,6 +84,19 @@ def current_trace_parent() -> str | None:
 def context_of(trace_parent: str | None) -> Context:
     """The context a traceparent names, or the current one if there is none."""
     return propagate.extract({"traceparent": trace_parent} if trace_parent else {})
+
+
+def record_reviewer_wait(
+    trace_parent: str | None, claim_id: UUID, began: datetime, ended: datetime
+) -> None:
+    """A span made after the fact, so reviewer time can be taken out of the claim's total."""
+    start, end = (int(moment.timestamp() * 1_000_000) * 1000 for moment in (began, ended))
+    tracer.start_span(
+        "waiting for reviewer",
+        context=context_of(trace_parent),
+        start_time=start,
+        attributes={"claim.id": str(claim_id)},
+    ).end(end)
 
 
 class _Attempt(ActivityInboundInterceptor):

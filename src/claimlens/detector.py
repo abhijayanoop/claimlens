@@ -57,6 +57,7 @@ def create_detector_app(find: Find, model_version: str, embed: Embed) -> FastAPI
         telemetry={
             "exclude": lambda scope: scope["path"] == "/health",
             "operation_spans": False,
+            "auto_configure": False,  # its exporters would skip WithoutContent
         },
     )
     one_at_a_time = threading.Lock()  # one photo on the GPU at once, whatever the claims

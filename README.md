@@ -112,7 +112,7 @@ Each claim has one OpenTelemetry trace, from its submission through the worker, 
 - A step that calls Claude records the model, input and output tokens and `claimlens.cost_usd`. A call that got no answer shows the most it could have cost.
 - `waiting for reviewer` covers the time from review to decision. Take it out of the total to get processing time.
 
-Traces hold no photos, bill text or decision reasons. Error messages and stack traces can quote them, so only the error's type is kept. Status polling is not traced. Jaeger keeps traces in memory, so restarting it loses them.
+Traces hold no photos, bill text or decision reasons. Error messages and stack traces can quote them, so only the error's type is kept. Polling a claim is not traced. Jaeger keeps traces in memory, so restarting it loses them.
 
 Without Docker, set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces to a collector; unset, none are sent.
 

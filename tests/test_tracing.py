@@ -98,6 +98,12 @@ async def test_a_claude_step_records_model_tokens_and_cost_but_no_content(
     assert step.attributes["gen_ai.usage.input_tokens"] == 3000
     assert step.attributes["gen_ai.usage.output_tokens"] == 1000
     assert step.attributes["claimlens.cost_usd"] == 0.016
+    sdk = [s for s in SPANS.get_finished_spans() if s.name.startswith("anthropic.")]
+    assert sdk or any(
+        s.instrumentation_scope and s.instrumentation_scope.name.startswith("anthropic")
+        for s in SPANS.get_finished_spans()
+    )
+    assert len(traces()) == 1
     assert "Front bumper" not in exported()
 
 
@@ -115,16 +121,16 @@ async def test_a_retried_claim_stays_in_its_trace(system: System) -> None:
     assert len(traces()) == 1
 
 
-async def test_a_repeated_submission_starts_the_assessment_in_the_first_trace(
+async def test_a_repeated_submission_stays_in_the_first_trace_without_an_error(
     system: System,
 ) -> None:
     key = str(uuid.uuid4())
     await system.submit(key)
     await system.submit(key)
 
-    first, second = named("start assessment")
-    assert first.context and second.context
-    assert first.context.trace_id == second.context.trace_id
+    assert len(named("submit claim")) == 2
+    assert len(traces()) == 1
+    assert all(s.status.status_code != StatusCode.ERROR for s in SPANS.get_finished_spans())
 
 
 async def test_the_detector_service_joins_the_trace(tmp_path: Path) -> None:

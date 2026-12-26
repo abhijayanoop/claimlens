@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -12,6 +12,7 @@ import uvicorn
 from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from opentelemetry import trace
 from pydantic import BaseModel, StringConstraints
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
@@ -21,7 +22,13 @@ from temporalio.service import RPCError
 from claimlens.config import TASK_QUEUE, Settings, connect_temporal
 from claimlens.models import DecisionValue, FindingValue
 from claimlens.store import NewUpload, Store, UploadKind, WrongStateError, open_store
-from claimlens.tracing import context_of, current_trace_parent, setup_tracing, tracer
+from claimlens.tracing import (
+    context_of,
+    current_trace_parent,
+    record_reviewer_wait,
+    setup_tracing,
+    tracer,
+)
 from claimlens.workflow import AssessClaim
 
 MAX_PHOTOS = 10
@@ -65,15 +72,11 @@ def _recommendation(claim: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _nanoseconds(moment: datetime) -> int:
-    return int(moment.timestamp() * 1_000_000) * 1000
-
-
 def create_app(
     store: Store, temporal: Client, task_queue: str = TASK_QUEUE, web_dir: Path | None = None
 ) -> FastAPI:
-    # No span for each request: status polling would bury the claims' traces, which are made here.
-    app = FastAPI(title="ClaimLens", telemetry={"tracing": False})
+    # No span for each request: polling a claim would bury the claims' traces, which are made here.
+    app = FastAPI(title="ClaimLens", telemetry={"tracing": False, "auto_configure": False})
 
     @app.exception_handler(WrongStateError)
     async def wrong_state(request: Request, error: WrongStateError) -> JSONResponse:
@@ -98,27 +101,29 @@ def create_app(
         photos: Annotated[list[UploadFile], File()] = [],
         bill: Annotated[list[UploadFile], File()] = [],
     ) -> dict[str, Any]:
-        if not 1 <= len(photos) <= MAX_PHOTOS:
-            raise HTTPException(422, f"Send between 1 and {MAX_PHOTOS} photos.")
-        if len(bill) != 1:
-            raise HTTPException(422, "Send exactly one bill.")
-        uploads = [
-            await _read_upload(photo, "photo", f"Photo {n}", PHOTO_SIGNATURES, "JPEG or PNG")
-            for n, photo in enumerate(photos, start=1)
-        ]
-        bill_upload = await _read_upload(
-            bill[0], "bill", "The bill", BILL_SIGNATURES, "PDF, JPEG or PNG"
-        )
-        is_image = bill_upload.content_type in PHOTO_SIGNATURES.values()
-        if is_image and len(bill_upload.data) > MAX_BILL_IMAGE_MB * 1024 * 1024:
-            raise HTTPException(413, f"A bill photo must be at most {MAX_BILL_IMAGE_MB} MB.")
-        uploads.append(bill_upload)
+        # Looked up first, so that a repeated submission is traced with the one it repeats.
+        earlier = await store.trace_parent_of_key(idempotency_key)
+        with tracer.start_as_current_span("submit claim", context=context_of(earlier)):
+            if not 1 <= len(photos) <= MAX_PHOTOS:
+                raise HTTPException(422, f"Send between 1 and {MAX_PHOTOS} photos.")
+            if len(bill) != 1:
+                raise HTTPException(422, "Send exactly one bill.")
+            uploads = [
+                await _read_upload(photo, "photo", f"Photo {n}", PHOTO_SIGNATURES, "JPEG or PNG")
+                for n, photo in enumerate(photos, start=1)
+            ]
+            bill_upload = await _read_upload(
+                bill[0], "bill", "The bill", BILL_SIGNATURES, "PDF, JPEG or PNG"
+            )
+            is_image = bill_upload.content_type in PHOTO_SIGNATURES.values()
+            if is_image and len(bill_upload.data) > MAX_BILL_IMAGE_MB * 1024 * 1024:
+                raise HTTPException(413, f"A bill photo must be at most {MAX_BILL_IMAGE_MB} MB.")
+            uploads.append(bill_upload)
 
-        with tracer.start_as_current_span("submit claim") as span:
             claim_id, state, trace_parent = await store.save_claim(
                 idempotency_key, uploads, current_trace_parent()
             )
-            span.set_attribute("claim.id", str(claim_id))
+            trace.get_current_span().set_attribute("claim.id", str(claim_id))
             if state == "submitted":
                 # A repeated submission starts the assessment in the first one's trace.
                 with tracer.start_as_current_span(
@@ -136,7 +141,8 @@ def create_app(
         claim_id: UUID,
         reuse: WorkflowIDReusePolicy,
         unavailable: str,
-        conflict: WorkflowIDConflictPolicy = WorkflowIDConflictPolicy.UNSPECIFIED,
+        # A repeated submission of a running claim is no error, and is not traced as one.
+        conflict: WorkflowIDConflictPolicy = WorkflowIDConflictPolicy.USE_EXISTING,
     ) -> None:
         try:
             await temporal.start_workflow(
@@ -262,13 +268,7 @@ def create_app(
         async with claim_span("decide claim", claim_id) as trace_parent:
             began, ended = await store.decide(claim_id, decision.value, decision.reason)
         if began is not None:
-            # Recorded after the fact, so reviewer time can be taken out of the claim's total.
-            tracer.start_span(
-                "waiting for reviewer",
-                context=context_of(trace_parent),
-                start_time=_nanoseconds(began),
-                attributes={"claim.id": str(claim_id)},
-            ).end(_nanoseconds(ended))
+            record_reviewer_wait(trace_parent, claim_id, began, ended)
         return await get_claim(claim_id)
 
     # Last, so that the routes above come first. Without a build there is just the API.
